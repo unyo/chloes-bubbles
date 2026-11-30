@@ -312,14 +312,56 @@
     },
   };
 
+  // How open the eyes are, 0 (shut) to 1 (open). Each friend blinks on its
+  // own random schedule, sometimes twice in a row.
+  const BLINK_MS = 170;
+  function eyeOpen(b, t) {
+    if (b.blinkAt === undefined) b.blinkAt = t + 600 + Math.random() * 3000;
+    if (t > b.blinkAt + BLINK_MS) {
+      b.blinkAt = Math.random() < 0.2 ? t + 90 : t + 1800 + Math.random() * 3200;
+    }
+    const k = (t - b.blinkAt) / BLINK_MS;
+    if (k < 0 || k > 1) return 1;
+    return Math.abs(Math.cos(k * Math.PI));
+  }
+
   function eyes(b, r, t, ex, ey, size) {
     const dx = look.x - b.x, dy = look.y - b.y, d = Math.hypot(dx, dy) || 1;
     const ox = (dx / d) * r * 0.05, oy = (dy / d) * r * 0.05;
-    const blink = (Math.sin(t / 1300 + b.ph * 3) > 0.985) ? 0.15 : 1;
+    const open = eyeOpen(b, t);
+    if (open < 0.2) {
+      // shut: a soft curved lash line
+      ctx.strokeStyle = '#222'; ctx.lineWidth = Math.max(3, r * 0.05 * size); ctx.lineCap = 'round';
+      for (const s of [-1, 1]) {
+        ctx.beginPath(); ctx.ellipse(s * ex, ey, r * 0.14 * size, r * 0.08 * size, 0, 0.2, Math.PI - 0.2); ctx.stroke();
+      }
+      return;
+    }
     ctx.fillStyle = '#fff';
-    for (const s of [-1, 1]) oval(s * ex, ey, r * 0.17 * size, r * 0.19 * size * blink);
+    for (const s of [-1, 1]) oval(s * ex, ey, r * 0.17 * size, r * 0.19 * size * open);
     ctx.fillStyle = '#222';
-    for (const s of [-1, 1]) oval(s * ex + ox, ey + oy, r * 0.08 * size, r * 0.09 * size * blink);
+    for (const s of [-1, 1]) oval(s * ex + ox, ey + oy, r * 0.09 * size, r * 0.1 * size * open);
+    ctx.fillStyle = '#fff';
+    for (const s of [-1, 1]) circle(s * ex + ox - r * 0.03 * size, ey + oy - r * 0.04 * size * open, r * 0.03 * size);
+  }
+
+  // A big open smile that grows into a grin now and then.
+  function grin(b, r, t, y, w) {
+    if (b.grinAt === undefined) b.grinAt = t + Math.random() * 4000;
+    if (t > b.grinAt + 1600) b.grinAt = t + 2500 + Math.random() * 4000;
+    const k = (t - b.grinAt) / 1600;
+    const big = k > 0 && k < 1 ? Math.sin(k * Math.PI) : 0;
+    const s = 1 + big * 0.35 + Math.sin(t / 700 + b.ph) * 0.04;
+    const mw = w * s, md = w * (0.75 + big * 0.35);
+    ctx.save();
+    ctx.beginPath(); ctx.ellipse(0, y, mw, md, 0, 0, Math.PI); ctx.closePath();
+    ctx.fillStyle = '#5a1e2c'; ctx.fill();
+    ctx.clip();
+    ctx.fillStyle = '#ff7a9a'; oval(0, y + md * 0.95, mw * 0.6, md * 0.55);
+    ctx.restore();
+    ctx.strokeStyle = '#222'; ctx.lineWidth = Math.max(2.5, r * 0.035); ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.ellipse(0, y, mw, md, 0, 0, Math.PI); ctx.closePath(); ctx.stroke();
+    return big;
   }
 
   // Face drawn on top of the body.
@@ -327,8 +369,10 @@
     bear(b, r, t) {
       eyes(b, r, t, r * 0.3, -r * 0.1, 1);
       ctx.fillStyle = 'rgba(255,255,255,.8)'; oval(0, r * 0.3, r * 0.32, r * 0.24);
-      ctx.fillStyle = '#222'; oval(0, r * 0.2, r * 0.1, r * 0.07);
-      smile(r * 0.27, r * 0.14, r);
+      const big = grin(b, r, t, r * 0.3, r * 0.15);
+      ctx.fillStyle = '#222'; oval(0, r * 0.18, r * 0.1, r * 0.07);
+      ctx.fillStyle = `rgba(255,110,150,${0.35 + big * 0.25})`;
+      for (const s of [-1, 1]) oval(s * r * 0.55, r * 0.18, r * 0.13, r * 0.08);
     },
     cat(b, r, t) {
       eyes(b, r, t, r * 0.32, -r * 0.08, 1);
