@@ -6,14 +6,14 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#1b1464">
+<meta name="theme-color" content="#4a4483">
 <title>Chloe&#39;s Bubbles</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1464; overscroll-behavior: none; position: fixed; width: 100%; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #4a4483; overscroll-behavior: none; position: fixed; width: 100%; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
-  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; background: radial-gradient(circle at 50% 40%, #3a2a9e, #1b1464); z-index: 10; color: #fff; font-family: -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
-  #go { width: 52vmin; height: 52vmin; border-radius: 50%; border: 0; background: conic-gradient(#ff5e5e, #ffd35e, #6bff7a, #5ee1ff, #8f6bff, #ff6bd6, #ff5e5e); box-shadow: 0 0 60px rgba(255,255,255,.35); animation: pulse 1.6s ease-in-out infinite; position: relative; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; background: radial-gradient(circle at 50% 40%, #7a6fb8, #4a4483); z-index: 10; color: #fff; font-family: -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
+  #go { width: 52vmin; height: 52vmin; border-radius: 50%; border: 0; background: conic-gradient(#ffb3b3, #ffe3a8, #b8f0c0, #aee6f5, #c9b8f5, #f5b8e3, #ffb3b3); box-shadow: 0 0 60px rgba(255,255,255,.35); animation: pulse 1.6s ease-in-out infinite; position: relative; }
   #go::after { content: ""; position: absolute; left: 38%; top: 50%; transform: translateY(-50%); border-style: solid; border-width: 11vmin 0 11vmin 17vmin; border-color: transparent transparent transparent #fff; }
   @keyframes pulse { 50% { transform: scale(1.08); } }
   #start p { margin: 0; font-size: 15px; opacity: .8; max-width: 300px; line-height: 1.4; }
@@ -68,58 +68,62 @@
   }
 
   // ---------- audio ----------
-  let ac = null, master = null;
-  const SCALE = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.5];
+  // Soft, music-box style notes from a C major pentatonic scale, so any
+  // combination of taps sounds pleasant together.
+  let ac = null, master = null, verb = null;
+  const SCALE = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0];
   function initAudio() {
     try {
       if (navigator.audioSession) navigator.audioSession.type = 'playback';
       ac = new (window.AudioContext || window.webkitAudioContext)();
       const comp = ac.createDynamicsCompressor();
-      master = ac.createGain(); master.gain.value = 0.7;
-      master.connect(comp); comp.connect(ac.destination);
+      comp.threshold.value = -18; comp.ratio.value = 3;
+      // Gentle low-pass on everything to take the edge off.
+      const soft = ac.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 3200; soft.Q.value = 0.3;
+      master = ac.createGain(); master.gain.value = 0.6;
+      master.connect(soft); soft.connect(comp); comp.connect(ac.destination);
+      // A soft echo so notes ring and blend into each other.
+      verb = ac.createGain(); verb.gain.value = 0.28;
+      const d = ac.createDelay(1); d.delayTime.value = 0.23;
+      const fb = ac.createGain(); fb.gain.value = 0.35;
+      const damp = ac.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 1800;
+      verb.connect(d); d.connect(damp); damp.connect(fb); fb.connect(d); damp.connect(master);
       if (ac.state === 'suspended') ac.resume();
     } catch (e) { ac = null; }
   }
-  function tone(freq, dur = 0.6, type = 'sine', vol = 0.22, delay = 0) {
+  function tone(freq, dur = 0.9, vol = 0.18, delay = 0) {
     if (!ac) return;
     const t = ac.currentTime + delay;
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.type = type; o.frequency.value = freq;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(master);
-    o.start(t); o.stop(t + dur + 0.05);
-    const o2 = ac.createOscillator(), g2 = ac.createGain();
-    o2.type = 'sine'; o2.frequency.value = freq * 2;
-    g2.gain.setValueAtTime(0.0001, t);
-    g2.gain.exponentialRampToValueAtTime(vol * 0.3, t + 0.01);
-    g2.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.5);
-    o2.connect(g2); g2.connect(master);
-    o2.start(t); o2.stop(t + dur);
-  }
-  let noiseBuf = null;
-  function noise(delay, vol, freq) {
-    if (!ac) return;
-    if (!noiseBuf) {
-      noiseBuf = ac.createBuffer(1, ac.sampleRate * 0.1, ac.sampleRate);
-      const d = noiseBuf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const out = ac.createGain();
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.exponentialRampToValueAtTime(vol, t + 0.03);
+    out.gain.exponentialRampToValueAtTime(vol * 0.45, t + 0.18);
+    out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    out.connect(master); out.connect(verb);
+    // A pure sine plus a whisper of the octave and fifth above, like a little bell.
+    for (const [mult, v] of [[1, 1], [2, 0.12], [3, 0.04]]) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sine'; o.frequency.value = freq * mult; g.gain.value = v;
+      o.connect(g); g.connect(out);
+      o.start(t); o.stop(t + dur + 0.05);
     }
-    const t = ac.currentTime + delay;
-    const s = ac.createBufferSource(); s.buffer = noiseBuf;
-    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.5;
-    const g = ac.createGain();
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
-    s.connect(f); f.connect(g); g.connect(master);
-    s.start(t); s.stop(t + 0.1);
   }
+  // Pops walk up and down the scale instead of jumping around, so a run of
+  // pops plays a little tune.
+  let step = 4;
+  function nextNote() {
+    step += [-2, -1, -1, 1, 1, 2][Math.floor(Math.random() * 6)];
+    if (step < 2) step = 3; if (step > SCALE.length - 1) step = SCALE.length - 3;
+    return SCALE[step];
+  }
+  // Shaking plays a soft rising arpeggio, longer for a bigger shake.
+  let lastRattle = 0;
   function rattle(i) {
-    const n = 4 + Math.floor(i * 6);
-    for (let k = 0; k < n; k++) noise(k * 0.045, 0.25 + i * 0.3, 2500 + Math.random() * 2500);
-    const base = Math.floor(Math.random() * 4);
-    for (let k = 0; k < 3; k++) tone(SCALE[base + k], 0.5, 'triangle', 0.14, 0.05 + k * 0.07);
+    const now = performance.now();
+    if (now - lastRattle < 600) return;
+    lastRattle = now;
+    const n = 3 + Math.floor(i * 3), base = Math.floor(Math.random() * 3);
+    for (let k = 0; k < n; k++) tone(SCALE[Math.min(SCALE.length - 1, base + k)], 1.1, 0.11, k * 0.09);
   }
 
   // ---------- state ----------
@@ -174,14 +178,14 @@
     bubbles.splice(idx, 1);
     burst(b.x, b.y, 22, b.hue, 6);
     ripple(b.x, b.y, b.hue);
-    tone(SCALE[Math.floor(Math.random() * SCALE.length)], 0.7, 'sine', 0.26);
+    tone(nextNote(), 1.2, 0.2);
     buzz(1, 70, 'pop');
     setTimeout(() => bubbles.push(newBubble(true)), 700);
   }
 
   // ---------- touch ----------
   const pointers = new Map();
-  let lastNote = 0, lastTrailBuzz = 0;
+  let lastNote = 0, lastTrailBuzz = 0, lastTrailNote = -1;
   function hitBubble(x, y) {
     for (let i = bubbles.length - 1; i >= 0; i--) {
       const b = bubbles[i];
@@ -200,7 +204,7 @@
       burst(e.clientX, e.clientY, 12, h, 4);
       ripple(e.clientX, e.clientY, h);
       const note = SCALE[Math.min(SCALE.length - 1, Math.floor((e.clientX / W) * SCALE.length))];
-      tone(note, 0.5, 'triangle', 0.22);
+      tone(note, 1.0, 0.16);
       buzz(1);
     }
     hue += 15;
@@ -213,10 +217,11 @@
     const h = (performance.now() / 5) % 360;
     burst(e.clientX, e.clientY, 2, h, 1.6);
     const now = performance.now();
-    if (now - lastNote > 130) {
-      lastNote = now;
-      const i = Math.min(SCALE.length - 1, Math.floor((e.clientX / W) * SCALE.length));
-      tone(SCALE[i] / 2 * (e.clientY < H / 2 ? 2 : 1), 0.35, 'sine', 0.12);
+    const i = Math.min(SCALE.length - 1, Math.floor((e.clientX / W) * SCALE.length));
+    // Only play when the finger moves onto a new note, and not too often.
+    if (now - lastNote > 220 && i !== lastTrailNote) {
+      lastNote = now; lastTrailNote = i;
+      tone(SCALE[i], 0.8, 0.07);
     }
     if (now - lastTrailBuzz > 160) { lastTrailBuzz = now; buzz(1, 70, 'trail'); }
     const b = hitBubble(e.clientX, e.clientY);
@@ -404,7 +409,7 @@
     },
     chick(b, r, t) {
       eyes(b, r, t, r * 0.3, -r * 0.12, 1);
-      ctx.fillStyle = '#ff9f1c'; tri(-r * 0.15, r * 0.12, r * 0.15, r * 0.12, 0, r * 0.35);
+      ctx.fillStyle = '#ffbf69'; tri(-r * 0.15, r * 0.12, r * 0.15, r * 0.12, 0, r * 0.35);
       ctx.fillStyle = 'rgba(255,120,160,.4)'; for (const s of [-1, 1]) oval(s * r * 0.55, r * 0.2, r * 0.13, r * 0.08);
     },
   };
@@ -415,10 +420,10 @@
     ctx.save();
     ctx.translate(b.x, b.y);
     ctx.scale(wob, 1 / wob);
-    BACK[kind](r, `hsl(${b.hue},90%,55%)`, `hsl(${b.hue},100%,85%)`);
+    BACK[kind](r, `hsl(${b.hue},55%,72%)`, `hsl(${b.hue},70%,90%)`);
     const g = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
-    g.addColorStop(0, `hsla(${b.hue},100%,88%,.95)`);
-    g.addColorStop(1, `hsla(${b.hue},95%,60%,.85)`);
+    g.addColorStop(0, `hsla(${b.hue},70%,93%,.95)`);
+    g.addColorStop(1, `hsla(${b.hue},55%,76%,.88)`);
     ctx.fillStyle = g;
     circle(0, 0, r);
     ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.stroke();
@@ -432,8 +437,8 @@
   function frame(t) {
     hue = (hue + 0.12) % 360;
     const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
-    g.addColorStop(0, `hsl(${hue},70%,28%)`);
-    g.addColorStop(1, `hsl(${(hue + 70) % 360},75%,42%)`);
+    g.addColorStop(0, `hsl(${hue},32%,40%)`);
+    g.addColorStop(1, `hsl(${(hue + 70) % 360},35%,55%)`);
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
     // bubbles
@@ -467,7 +472,7 @@
       const r = ripples[i];
       r.r += 5; r.a -= 0.018;
       if (r.a <= 0) { ripples.splice(i, 1); continue; }
-      ctx.strokeStyle = `hsla(${r.hue},100%,80%,${r.a})`; ctx.lineWidth = 6;
+      ctx.strokeStyle = `hsla(${r.hue},70%,88%,${r.a})`; ctx.lineWidth = 6;
       ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, 6.283); ctx.stroke();
     }
     // particles
@@ -477,13 +482,13 @@
       p.x += p.vx; p.y += p.vy; p.vx *= 0.99; p.rot += 0.08;
       p.life -= p.decay;
       if (p.life <= 0 || p.y > H + 40 || p.y < -80) { parts.splice(i, 1); continue; }
-      ctx.fillStyle = `hsla(${p.hue},100%,70%,${p.life})`;
+      ctx.fillStyle = `hsla(${p.hue},70%,84%,${p.life})`;
       if (p.star) { star(p.x, p.y, p.size * p.life + 2, p.rot); ctx.fill(); }
       else { ctx.beginPath(); ctx.arc(p.x, p.y, p.size * 0.5 * p.life + 1, 0, 6.283); ctx.fill(); }
     }
     // flash
     if (flash > 0.01) {
-      ctx.fillStyle = `rgba(255,255,255,${flash * 0.6})`; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = `rgba(255,255,255,${flash * 0.3})`; ctx.fillRect(0, 0, W, H);
       flash *= 0.9;
     }
     // keep a few sparkles drifting when idle
@@ -496,9 +501,9 @@
   document.getElementById('go').addEventListener('click', async () => {
     initAudio();
     buzz(1, 70, 'start');
-    tone(SCALE[0], 0.5, 'triangle', 0.2);
-    tone(SCALE[2], 0.5, 'triangle', 0.2, 0.12);
-    tone(SCALE[4], 0.7, 'triangle', 0.2, 0.24);
+    tone(SCALE[0], 1.0, 0.16);
+    tone(SCALE[2], 1.0, 0.16, 0.14);
+    tone(SCALE[4], 1.4, 0.16, 0.28);
     const p = enableMotion();
     try { if (navigator.wakeLock) navigator.wakeLock.request('screen'); } catch (e) {}
     document.getElementById('start').style.display = 'none';
