@@ -6,14 +6,14 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#4a4483">
+<meta name="theme-color" content="#000000">
 <title>Chloe&#39;s Bubbles</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #4a4483; overscroll-behavior: none; position: fixed; width: 100%; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; overscroll-behavior: none; position: fixed; width: 100%; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
-  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; background: radial-gradient(circle at 50% 40%, #7a6fb8, #4a4483); z-index: 10; color: #fff; font-family: -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
-  #go { width: 52vmin; height: 52vmin; border-radius: 50%; border: 0; background: conic-gradient(#ffb3b3, #ffe3a8, #b8f0c0, #aee6f5, #c9b8f5, #f5b8e3, #ffb3b3); box-shadow: 0 0 60px rgba(255,255,255,.35); animation: pulse 1.6s ease-in-out infinite; position: relative; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; background: #000; z-index: 10; color: #fff; font-family: -apple-system, system-ui, sans-serif; text-align: center; padding: 24px; }
+  #go { width: 52vmin; height: 52vmin; border-radius: 50%; border: 0; background: conic-gradient(#ff3b3b, #ffd60a, #2ee86b, #18c8ff, #8f5bff, #ff3bc4, #ff3b3b); box-shadow: 0 0 60px rgba(255,255,255,.35); animation: pulse 1.6s ease-in-out infinite; position: relative; }
   #go::after { content: ""; position: absolute; left: 38%; top: 50%; transform: translateY(-50%); border-style: solid; border-width: 11vmin 0 11vmin 17vmin; border-color: transparent transparent transparent #fff; }
   @keyframes pulse { 50% { transform: scale(1.08); } }
   #start p { margin: 0; font-size: 15px; opacity: .8; max-width: 300px; line-height: 1.4; }
@@ -409,37 +409,60 @@
     },
     chick(b, r, t) {
       eyes(b, r, t, r * 0.3, -r * 0.12, 1);
-      ctx.fillStyle = '#ffbf69'; tri(-r * 0.15, r * 0.12, r * 0.15, r * 0.12, 0, r * 0.35);
+      ctx.fillStyle = '#ff9f1c'; tri(-r * 0.15, r * 0.12, r * 0.15, r * 0.12, 0, r * 0.35);
       ctx.fillStyle = 'rgba(255,120,160,.4)'; for (const s of [-1, 1]) oval(s * r * 0.55, r * 0.2, r * 0.13, r * 0.08);
     },
   };
 
+  // Each friend sways its head left and right and now and then does a full
+  // turn, like a ball spinning on the spot. Angle 0 faces the viewer.
+  const SPIN_MS = 1800;
+  function turnAngle(b, t) {
+    if (b.spinAt === undefined) b.spinAt = t + 3000 + Math.random() * 9000;
+    if (t > b.spinAt + SPIN_MS) b.spinAt = t + 6000 + Math.random() * 10000;
+    let a = Math.sin(t / 1700 + b.ph) * 0.75;
+    const k = (t - b.spinAt) / SPIN_MS;
+    if (k > 0 && k < 1) a += (1 - Math.cos(k * Math.PI)) * Math.PI; // eased 0 -> 2pi
+    return a;
+  }
+
   function drawBubble(b, t) {
     const r = b.r, kind = FACE[b.kind] ? b.kind : 'bear';
     const wob = 1 + Math.sin(t / 400 + b.ph) * 0.03;
+    const a = turnAngle(b, t), c = Math.cos(a), sn = Math.sin(a);
     ctx.save();
     ctx.translate(b.x, b.y);
+    ctx.rotate(Math.sin(t / 2300 + b.ph * 2) * 0.12);
     ctx.scale(wob, 1 / wob);
-    BACK[kind](r, `hsl(${b.hue},55%,72%)`, `hsl(${b.hue},70%,90%)`);
-    const g = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
-    g.addColorStop(0, `hsla(${b.hue},70%,93%,.95)`);
-    g.addColorStop(1, `hsla(${b.hue},55%,76%,.88)`);
+    // ears/tufts squash as the head turns side-on
+    ctx.save();
+    ctx.scale(0.25 + Math.abs(c) * 0.75, 1);
+    BACK[kind](r, `hsl(${b.hue},100%,45%)`, `hsl(${b.hue},100%,75%)`);
+    ctx.restore();
+    // the light hits from the side the head is turning towards
+    const g = ctx.createRadialGradient(-r * 0.3 + sn * r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
+    g.addColorStop(0, `hsl(${b.hue},100%,78%)`);
+    g.addColorStop(1, `hsl(${b.hue},100%,48%)`);
     ctx.fillStyle = g;
     circle(0, 0, r);
-    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.stroke();
-    FACE[kind](b, r, t);
+    // the face slides round the sphere and narrows as it turns away
+    if (c > 0.05) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, c * 3);
+      ctx.translate(sn * r * 0.55, 0);
+      ctx.scale(c, 1);
+      FACE[kind](b, r, t);
+      ctx.restore();
+    }
     // highlight
-    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    ctx.fillStyle = 'rgba(255,255,255,.6)';
     oval(-r * 0.5, -r * 0.55, r * 0.14, r * 0.08, -0.7);
     ctx.restore();
   }
 
   function frame(t) {
     hue = (hue + 0.12) % 360;
-    const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
-    g.addColorStop(0, `hsl(${hue},32%,40%)`);
-    g.addColorStop(1, `hsl(${(hue + 70) % 360},35%,55%)`);
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
 
     // bubbles
     for (const b of bubbles) {
@@ -472,7 +495,7 @@
       const r = ripples[i];
       r.r += 5; r.a -= 0.018;
       if (r.a <= 0) { ripples.splice(i, 1); continue; }
-      ctx.strokeStyle = `hsla(${r.hue},70%,88%,${r.a})`; ctx.lineWidth = 6;
+      ctx.strokeStyle = `hsla(${r.hue},100%,60%,${r.a})`; ctx.lineWidth = 6;
       ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, 6.283); ctx.stroke();
     }
     // particles
@@ -482,13 +505,13 @@
       p.x += p.vx; p.y += p.vy; p.vx *= 0.99; p.rot += 0.08;
       p.life -= p.decay;
       if (p.life <= 0 || p.y > H + 40 || p.y < -80) { parts.splice(i, 1); continue; }
-      ctx.fillStyle = `hsla(${p.hue},70%,84%,${p.life})`;
+      ctx.fillStyle = `hsla(${p.hue},100%,62%,${p.life})`;
       if (p.star) { star(p.x, p.y, p.size * p.life + 2, p.rot); ctx.fill(); }
       else { ctx.beginPath(); ctx.arc(p.x, p.y, p.size * 0.5 * p.life + 1, 0, 6.283); ctx.fill(); }
     }
     // flash
     if (flash > 0.01) {
-      ctx.fillStyle = `rgba(255,255,255,${flash * 0.3})`; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = `rgba(255,255,255,${flash * 0.15})`; ctx.fillRect(0, 0, W, H);
       flash *= 0.9;
     }
     // keep a few sparkles drifting when idle
