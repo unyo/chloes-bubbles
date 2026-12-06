@@ -212,7 +212,7 @@
   }
 
   // ---------- state ----------
-  const bubbles = [], parts = [], ripples = [];
+  const bubbles = [], parts = [], ripples = [], fliers = [];
   const tilt = { x: 0, y: 0 };
   let hue = 220, flash = 0, look = { x: W / 2, y: H / 2 };
   let started = false;
@@ -272,13 +272,33 @@
     }
     if (parts.length > 900) parts.splice(0, parts.length - 900);
   }
+  // A light sparkle that drifts instead of falling (used while holding).
+  function twinkle(x, y, vx, vy, h, size) {
+    parts.push({ x, y, vx, vy, life: 1, decay: 0.014 + Math.random() * 0.01, hue: h, size, star: true, rot: Math.random() * 6.28, float: true });
+  }
+  function hearts(x, y, n) {
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.6, s = 1 + Math.random() * 1.5;
+      parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, decay: 0.012 + Math.random() * 0.006,
+        hue: 330 + Math.random() * 30, size: 10 + Math.random() * 8, heart: true, float: true, rot: 0 });
+    }
+  }
   function ripple(x, y, h) { ripples.push({ x, y, r: 10, a: 0.8, hue: h }); }
 
   function pop(b) {
     const idx = bubbles.indexOf(b);
     if (idx < 0) return;
     bubbles.splice(idx, 1);
-    if (b === caller) { caller = null; nextCall = performance.now() + 3000; }
+    const t = performance.now();
+    if (b === caller) { caller = null; nextCall = t + 3000; }
+    // a caught friend doesn't vanish: it does a happy spin, then flies away
+    // up and off the screen, leaving a trail of stars
+    b.flyAt = t; b.grinAt = t - 500; b.callAt = -1e9; b.dive = false; b.caught = false;
+    b.flyDir = b.x < W / 2 ? -1 : 1;
+    if (Math.random() < 0.3) b.flyDir *= -1;
+    b.vx = b.flyDir * 1.5; b.vy = -5; b.hopAt = t;
+    fliers.push(b);
+    cheer(b, t);
     burst(b.x, b.y, 22, b.hue, 6);
     ripple(b.x, b.y, b.hue);
     tone(nextNote(), 1.2, 0.2);
@@ -300,7 +320,7 @@
   cv.addEventListener('pointerdown', e => {
     e.preventDefault();
     lastTouch = performance.now();
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, ax: e.clientX, ay: e.clientY, t0: lastTouch, held: false });
     look = { x: e.clientX, y: e.clientY };
     const b = hitBubble(e.clientX, e.clientY);
     if (b) { pop(b); }
@@ -315,9 +335,12 @@
     hue += 15;
   }, { passive: false });
   cv.addEventListener('pointermove', e => {
-    if (!pointers.has(e.pointerId)) return;
+    const pt = pointers.get(e.pointerId);
+    if (!pt) return;
     e.preventDefault();
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    pt.x = e.clientX; pt.y = e.clientY;
+    // a finger that keeps moving isn't holding; start the hold timer again
+    if (!pt.held && Math.hypot(pt.x - pt.ax, pt.y - pt.ay) > 30) { pt.ax = pt.x; pt.ay = pt.y; pt.t0 = performance.now(); }
     look = { x: e.clientX, y: e.clientY };
     lastTouch = performance.now();
     const h = (performance.now() / 5) % 360;
@@ -334,7 +357,11 @@
     const b = hitBubble(e.clientX, e.clientY);
     if (b) pop(b);
   }, { passive: false });
-  const up = e => { pointers.delete(e.pointerId); };
+  const up = e => {
+    const p = pointers.get(e.pointerId);
+    pointers.delete(e.pointerId);
+    if (p && p === holdP) endHold(p);
+  };
   cv.addEventListener('pointerup', up);
   cv.addEventListener('pointercancel', up);
   document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
@@ -380,6 +407,152 @@
     } catch (e) {}
   }
 
+  // ---------- holding ----------
+  // A finger held down (still for a moment) becomes a magic wand: it glows,
+  // sparkles spiral out of it, a soft music-box twinkle plays along with the
+  // song, and the friends gather round and circle it. Every couple of seconds
+  // one of them dives in to be caught. Lifting the finger lets them go.
+  const HOLD_MS = 380;
+  let holdP = null, holdStart = 0, holdSpin = 0, nextDive = 0, nextHoldNote = 0, holdStep = 0, holdDir = 1, holdBeats = 0;
+  function startHold(p, t) {
+    p.held = true;
+    if (holdP) return;
+    holdP = p; holdStart = t; nextDive = t + 2200; nextHoldNote = t + 150; holdBeats = 0;
+    holdStep = 2; holdDir = 1;
+    if (caller) { caller = null; nextCall = t + 3000; }
+    bubbles.forEach(b => { b.grinAt = t + Math.random() * 500; b.dive = false; });
+    buzz(1, 70, 'trail');
+  }
+  function endHold(p) {
+    const t = performance.now();
+    // pass the wand to another finger that's still holding, if there is one
+    holdP = null;
+    for (const q of pointers.values()) if (q.held) { holdP = q; holdStart = t - 1000; break; }
+    if (holdP) return;
+    // let everyone go with a gentle whoosh outwards
+    for (const b of bubbles) {
+      const dx = b.x - p.x, dy = b.y - p.y, d = Math.hypot(dx, dy) || 1;
+      b.vx += (dx / d) * 4; b.vy += (dy / d) * 4; b.dive = false; b.hopAt = t;
+      pickTarget(b, t);
+    }
+    burst(p.x, p.y, 18, hue, 4);
+    ripple(p.x, p.y, hue);
+    const sc = SCALE_NOW();
+    tone(sc[sc.length - 2], 1.0, 0.1); tone(sc[sc.length - 4], 1.2, 0.09, BEAT / 3);
+  }
+  function holdRadius() {
+    let sum = 0; for (const b of bubbles) sum += b.r;
+    return Math.max(Math.min(W, H) * 0.3, (sum * 2.15) / 6.283);
+  }
+  function updateHold(t) {
+    for (const p of pointers.values()) if (!p.held && t - p.t0 > HOLD_MS) startHold(p, t);
+    if (!holdP) return;
+    holdSpin += 0.009;
+    // twinkle along with the song: up and down the chord, a note every half beat
+    if (t >= nextHoldNote) {
+      const sc = SCALE_NOW();
+      holdStep += holdDir;
+      if (holdStep >= sc.length - 1) { holdStep = sc.length - 1; holdDir = -1; }
+      if (holdStep <= 2) { holdStep = 2; holdDir = 1; }
+      tone(sc[holdStep], 0.7, 0.055);
+      if (holdBeats++ % 2 === 0) buzz(1, 70, 'trail');
+      nextHoldNote = t + BEAT * 500;
+    }
+    // now and then the friend closest to their spot dives in to be caught
+    if (t >= nextDive && bubbles.length && !bubbles.some(b => b.dive)) {
+      bubbles[Math.floor(Math.random() * bubbles.length)].dive = true;
+      nextDive = t + 2200 + Math.random() * 1200;
+    }
+    // spiral sparkles out of every held finger
+    for (const p of pointers.values()) {
+      if (!p.held) continue;
+      for (let k = 0; k < 2; k++) {
+        const a = t / 260 + k * Math.PI, s = 1.2 + Math.random() * 0.8;
+        twinkle(p.x + Math.cos(a) * 12, p.y + Math.sin(a) * 12,
+          Math.cos(a) * s - Math.sin(a) * s * 0.8, Math.sin(a) * s + Math.cos(a) * s * 0.8,
+          (t / 8 + k * 180) % 360, 5 + Math.random() * 6);
+      }
+    }
+  }
+  function drawHold(t) {
+    for (const p of pointers.values()) {
+      if (!p.held) continue;
+      const g = Math.min(1, (t - (p === holdP ? holdStart : p.t0 + HOLD_MS)) / 900);
+      const R = Math.min(W, H) * 0.11 * g * (1 + Math.sin(t / 220) * 0.1);
+      if (R < 1) continue;
+      const h = (t / 8) % 360;
+      const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
+      gr.addColorStop(0, `hsla(${h},100%,85%,0.9)`);
+      gr.addColorStop(0.4, `hsla(${h},100%,65%,0.45)`);
+      gr.addColorStop(1, `hsla(${h},100%,55%,0)`);
+      ctx.fillStyle = gr; circle(p.x, p.y, R);
+      // a little ring of stars turning round the finger
+      for (let k = 0; k < 6; k++) {
+        const a = -t / 700 + (k * Math.PI) / 3, rr = R * 1.25;
+        ctx.fillStyle = `hsla(${(h + k * 60) % 360},100%,70%,${0.85 * g})`;
+        star(p.x + Math.cos(a) * rr, p.y + Math.sin(a) * rr, 7 + 2 * Math.sin(t / 200 + k), t / 500 + k);
+        ctx.fill();
+      }
+    }
+  }
+
+  // ---------- friends playing together ----------
+  // Every few seconds two friends swim over to each other, turn to look,
+  // take turns doing a little hop and a note (like saying hello), then
+  // touch noses with a puff of hearts and wander off again. When a friend
+  // is caught, the others turn to watch it fly away and the closest ones
+  // hop and grin.
+  let pair = null, nextPair = 0;
+  function lookAt(b, x, y, t, ms) { b.lookX = x; b.lookY = y; b.lookUntil = t + ms; }
+  function cheer(gone, t) {
+    if (pair && (pair.a === gone || pair.b === gone)) endPair(t);
+    const near = bubbles.slice().sort((p, q) => Math.hypot(p.x - gone.x, p.y - gone.y) - Math.hypot(q.x - gone.x, q.y - gone.y));
+    near.forEach((b, i) => {
+      lookAt(b, gone.x, gone.y - H * 0.3, t, 1200);
+      if (i < 2) { b.nextHop = t + 120 + i * 180; b.grinAt = t - 300; }
+    });
+  }
+  function endPair(t) {
+    for (const b of [pair.a, pair.b]) if (bubbles.includes(b)) pickTarget(b, t);
+    pair = null; nextPair = t + 3000 + Math.random() * 3000;
+  }
+  function updatePair(t) {
+    if (holdP) { if (pair) endPair(t); return; }
+    if (!pair) {
+      if (t < nextPair || bubbles.length < 2) return;
+      // pick a friend and its nearest neighbour
+      const free = bubbles.filter(b => b !== caller);
+      if (free.length < 2) return;
+      const a = free[Math.floor(Math.random() * free.length)];
+      let b = null, bd = 1e9;
+      for (const c of free) { const d = Math.hypot(c.x - a.x, c.y - a.y); if (c !== a && d < bd) { bd = d; b = c; } }
+      pair = { a, b, t0: t, step: 0 };
+      return;
+    }
+    const { a, b } = pair, k = t - pair.t0;
+    if (!bubbles.includes(a) || !bubbles.includes(b) || a === caller || b === caller) { endPair(t); return; }
+    // swim side by side, a little apart, and look at each other
+    const mx = Math.max(a.r + b.r, Math.min(W - a.r - b.r, (a.x + b.x) / 2));
+    const my = Math.max(a.r, Math.min(H - a.r, (a.y + b.y) / 2));
+    const gap = k < 2900 ? (a.r + b.r) * 0.62 : (a.r + b.r) * 0.45;
+    const left = a.x <= b.x ? a : b, right = left === a ? b : a;
+    left.tx = mx - gap; left.ty = my; right.tx = mx + gap; right.ty = my;
+    a.retarget = b.retarget = t + 1000;
+    lookAt(a, b.x, b.y, t, 300); lookAt(b, a.x, a.y, t, 300);
+    const sc = SCALE_NOW();
+    if (pair.step === 0 && k > 1600) { pair.step = 1; a.nextHop = t; a.grinAt = t - 300; tone(sc[3], 0.8, 0.07); }
+    if (pair.step === 1 && k > 2150) { pair.step = 2; b.nextHop = t; b.grinAt = t - 300; tone(sc[4], 0.8, 0.07); }
+    if (pair.step === 2 && k > 2900) {
+      pair.step = 3;
+      // a nose-boop: a gentle bump towards each other and a puff of hearts
+      const dx = right.x - left.x;
+      left.vx += 1.6; right.vx -= 1.6;
+      hearts(left.x + dx / 2, (left.y + right.y) / 2 - Math.min(a.r, b.r) * 0.6, 5);
+      tone(sc[4], 0.9, 0.06); tone(sc[5], 1.0, 0.06, BEAT / 3);
+    }
+    if (k > 4200) endPair(t);
+  }
+
   // ---------- calling ----------
   // When nobody has touched the screen for a bit, one friend swims to the
   // middle of the lower screen, hops, glows and sings "come catch me".
@@ -408,6 +581,13 @@
       ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
     }
     ctx.closePath();
+  }
+  function heart(x, y, s) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + s * 0.35);
+    ctx.bezierCurveTo(x - s * 1.1, y - s * 0.3, x - s * 0.45, y - s * 1.0, x, y - s * 0.4);
+    ctx.bezierCurveTo(x + s * 0.45, y - s * 1.0, x + s * 1.1, y - s * 0.3, x, y + s * 0.35);
+    ctx.fill();
   }
   function circle(x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill(); }
   function oval(x, y, rx, ry, rot = 0) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot, 0, 6.283); ctx.fill(); }
@@ -457,7 +637,8 @@
   }
 
   function eyes(b, r, t, ex, ey, size) {
-    const dx = look.x - b.x, dy = look.y - b.y, d = Math.hypot(dx, dy) || 1;
+    const L = b.lookUntil > t ? { x: b.lookX, y: b.lookY } : look;
+    const dx = L.x - b.x, dy = L.y - b.y, d = Math.hypot(dx, dy) || 1;
     const ox = (dx / d) * r * 0.05, oy = (dy / d) * r * 0.05;
     const open = eyeOpen(b, t);
     if (open < 0.2) {
@@ -547,6 +728,11 @@
     if (b.spinAt === undefined) b.spinAt = t + 3000 + Math.random() * 9000;
     if (t > b.spinAt + SPIN_MS) b.spinAt = t + 6000 + Math.random() * 10000;
     let a = Math.sin(t / 1700 + b.ph) * 0.75;
+    // turn the head towards whoever it's looking at
+    const want = b.lookUntil > t ? Math.max(-0.7, Math.min(0.7, (b.lookX - b.x) / (b.r * 2))) : null;
+    b.face = b.face === undefined ? 0 : b.face + ((want === null ? 0 : 1) - b.face) * 0.08;
+    if (want !== null) b.faceTo = want;
+    if (b.face > 0.01) a = a * (1 - b.face) + (b.faceTo || 0) * b.face;
     const k = (t - b.spinAt) / SPIN_MS;
     if (k > 0 && k < 1) a += (1 - Math.cos(k * Math.PI)) * Math.PI; // eased 0 -> 2pi
     return a;
@@ -571,6 +757,11 @@
       ctx.beginPath(); ctx.arc(0, 0, r * (1.2 + pulse * 0.12), 0, 6.283); ctx.stroke();
     }
     ctx.rotate(Math.sin(t / 2300 + b.ph * 2) * 0.12);
+    if (b.flyAt) {
+      const k = (t - b.flyAt) / 380;
+      if (k < 1) { const e = 1 - (1 - k) * (1 - k); ctx.rotate(e * 6.283 * b.flyDir); ctx.scale(1 + Math.sin(k * Math.PI) * 0.25, 1 + Math.sin(k * Math.PI) * 0.25); }
+      else ctx.rotate(Math.max(-0.6, Math.min(0.6, b.vx * 0.06))); // lean into the flight
+    }
     ctx.scale(wob * (1 + sq), (1 - sq) / wob);
     // ears/tufts squash as the head turns side-on
     ctx.save();
@@ -603,12 +794,35 @@
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
 
     // bubbles
+    if (pointers.size) lastTouch = t;
+    updateHold(t);
     updateCaller(t);
+    updatePair(t);
+    drawHold(t);
+    const ringR = holdP ? holdRadius() * (1 + Math.sin(t / 600) * 0.06) : 0;
+    bubbles.forEach((b, bi) => {
+      if (holdP) {
+        // gather round the held finger and circle it
+        let tx, ty, pull;
+        if (b.dive) { tx = holdP.x; ty = holdP.y; pull = 0.7; }
+        else {
+          const a = holdSpin + (bi / bubbles.length) * 6.283;
+          tx = holdP.x + Math.cos(a) * ringR; ty = holdP.y + Math.sin(a) * ringR; pull = 0.4;
+        }
+        const dx = tx - b.x, dy = ty - b.y, dist = Math.hypot(dx, dy) || 1;
+        b.vx += (dx / dist) * Math.min(pull, dist * 0.004);
+        b.vy += (dy / dist) * Math.min(pull, dist * 0.004);
+        b.vx *= 0.95; b.vy *= 0.95;
+        if (b.dive && dist < b.r * 0.9) b.caught = true;
+      }
+    });
+    for (const b of bubbles.filter(b => b.caught)) pop(b);
     for (const b of bubbles) {
+      if (holdP) b.tx = b.x, b.ty = b.y; // no wandering while gathered
       // wander towards a target with a springy, swimming motion
       if (t > b.retarget && b !== caller) pickTarget(b, t);
       const dx = b.tx - b.x, dy = b.ty - b.y, dist = Math.hypot(dx, dy) || 1;
-      const pull = b === caller ? 0.1 : 0.06;
+      const pull = b === caller ? 0.1 : pair && (b === pair.a || b === pair.b) ? 0.12 : 0.06;
       b.vx += (dx / dist) * Math.min(pull, dist * 0.0015);
       b.vy += (dy / dist) * Math.min(pull, dist * 0.0015);
       // a little side-to-side swim so nobody sits still
@@ -622,6 +836,7 @@
       }
       // reach towards a finger that is close, so near misses still catch
       for (const p of pointers.values()) {
+        if (p.held) continue;
         const fx = p.x - b.x, fy = p.y - b.y, fd = Math.hypot(fx, fy) || 1;
         if (fd < b.r * 3) { b.vx += (fx / fd) * 0.5; b.vy += (fy / fd) * 0.5; }
       }
@@ -637,7 +852,7 @@
       if (b.y > H + b.r) b.y = H + b.r;
     }
     // a finger held still catches whoever swims into it
-    for (const p of pointers.values()) { const b = hitBubble(p.x, p.y); if (b) pop(b); }
+    for (const p of pointers.values()) { if (p.held) continue; const b = hitBubble(p.x, p.y); if (b) pop(b); }
     // soft bubble-bubble bounce
     for (let i = 0; i < bubbles.length; i++) for (let j = i + 1; j < bubbles.length; j++) {
       const a = bubbles[i], c = bubbles[j];
@@ -649,6 +864,16 @@
       }
     }
     for (const b of bubbles) drawBubble(b, t);
+    for (let i = fliers.length - 1; i >= 0; i--) {
+      const b = fliers[i], k = t - b.flyAt;
+      if (k < 380) { b.vy += 0.35; b.vx *= 0.9; } // a little hop and spin in place
+      else { b.vy -= 0.55; b.vx += b.flyDir * 0.25; b.vx += Math.sin(k / 90) * 0.4; }
+      b.vx *= 0.99; b.vy *= 0.99;
+      b.x += b.vx; b.y += b.vy;
+      if (k > 380 && Math.random() < 0.8) burst(b.x - b.vx * 3, b.y + b.r * 0.6, 1, b.hue, 1.2);
+      drawBubble(b, t);
+      if (b.y < -b.r * 2.5 || b.x < -b.r * 2.5 || b.x > W + b.r * 2.5 || k > 6000) fliers.splice(i, 1);
+    }
 
     // ripples
     for (let i = ripples.length - 1; i >= 0; i--) {
@@ -661,12 +886,14 @@
     // particles
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
-      p.vy += 0.12 + tilt.y * 0.08; p.vx += tilt.x * 0.08;
+      if (p.float) { p.vx *= 0.97; p.vy *= 0.97; }
+      else { p.vy += 0.12 + tilt.y * 0.08; p.vx += tilt.x * 0.08; }
       p.x += p.vx; p.y += p.vy; p.vx *= 0.99; p.rot += 0.08;
       p.life -= p.decay;
       if (p.life <= 0 || p.y > H + 40 || p.y < -80) { parts.splice(i, 1); continue; }
       ctx.fillStyle = `hsla(${p.hue},100%,62%,${p.life})`;
-      if (p.star) { star(p.x, p.y, p.size * p.life + 2, p.rot); ctx.fill(); }
+      if (p.heart) heart(p.x, p.y, p.size * (0.6 + p.life * 0.4));
+      else if (p.star) { star(p.x, p.y, p.size * p.life + 2, p.rot); ctx.fill(); }
       else { ctx.beginPath(); ctx.arc(p.x, p.y, p.size * 0.5 * p.life + 1, 0, 6.283); ctx.fill(); }
     }
     // flash
