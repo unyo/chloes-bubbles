@@ -68,10 +68,31 @@
   }
 
   // ---------- audio ----------
-  // Soft, music-box style notes from a C major pentatonic scale, so any
-  // combination of taps sounds pleasant together.
-  let ac = null, master = null, verb = null;
-  const SCALE = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0];
+  // A gentle background song (bass, soft pad, music-box melody and a quiet
+  // shaker) loops through four chords: C, Am, F, G. Every sound the child
+  // makes is a soft wooden marimba note picked from whichever chord is
+  // playing right now, so taps always fit the music.
+  let ac = null, master = null, verb = null, music = null, noiseBuf = null;
+  const BPM = 84, BEAT = 60 / BPM, BAR = BEAT * 4;
+  const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+  const CHORDS = [
+    { bass: 36, pad: [55, 60, 64], tones: [0, 4, 7] },  // C
+    { bass: 33, pad: [52, 57, 60], tones: [9, 0, 4] },  // Am
+    { bass: 29, pad: [53, 57, 60], tones: [5, 9, 0] },  // F
+    { bass: 31, pad: [55, 59, 62], tones: [7, 11, 2] }, // G
+  ];
+  let musicStart = 0;
+  function chordAt(time) {
+    if (!ac || !musicStart) return CHORDS[0];
+    const bar = Math.floor(Math.max(0, time - musicStart) / BAR);
+    return CHORDS[bar % CHORDS.length];
+  }
+  // The notes of the chord that's playing, from middle C up two octaves.
+  function SCALE_NOW() {
+    const c = chordAt(ac ? ac.currentTime : 0), out = [];
+    for (let m = 60; m <= 84; m++) if (c.tones.includes(m % 12)) out.push(mtof(m));
+    return out;
+  }
   function initAudio() {
     try {
       if (navigator.audioSession) navigator.audioSession.type = 'playback';
@@ -84,37 +105,100 @@
       master.connect(soft); soft.connect(comp); comp.connect(ac.destination);
       // A soft echo so notes ring and blend into each other.
       verb = ac.createGain(); verb.gain.value = 0.28;
-      const d = ac.createDelay(1); d.delayTime.value = 0.23;
-      const fb = ac.createGain(); fb.gain.value = 0.35;
+      const d = ac.createDelay(1); d.delayTime.value = BEAT * 0.75;
+      const fb = ac.createGain(); fb.gain.value = 0.3;
       const damp = ac.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 1800;
       verb.connect(d); d.connect(damp); damp.connect(fb); fb.connect(d); damp.connect(master);
+      // The background song sits well under the taps.
+      music = ac.createGain(); music.gain.value = 0;
+      music.connect(master); music.connect(verb);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate * 0.2, ac.sampleRate);
+      const nd = noiseBuf.getChannelData(0);
+      for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
       if (ac.state === 'suspended') ac.resume();
     } catch (e) { ac = null; }
   }
+  // A soft wooden marimba note: a quick knock that rings out briefly.
   function tone(freq, dur = 0.9, vol = 0.18, delay = 0) {
     if (!ac) return;
     const t = ac.currentTime + delay;
     const out = ac.createGain();
     out.gain.setValueAtTime(0.0001, t);
-    out.gain.exponentialRampToValueAtTime(vol, t + 0.03);
-    out.gain.exponentialRampToValueAtTime(vol * 0.45, t + 0.18);
-    out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    out.gain.exponentialRampToValueAtTime(vol, t + 0.006);
+    out.gain.exponentialRampToValueAtTime(vol * 0.3, t + 0.12);
+    out.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.7);
     out.connect(master); out.connect(verb);
-    // A pure sine plus a whisper of the octave and fifth above, like a little bell.
-    for (const [mult, v] of [[1, 1], [2, 0.12], [3, 0.04]]) {
+    // body, plus the marimba's bright 4th partial that dies away fast
+    for (const [mult, v, len] of [[1, 1, dur * 0.7], [3.93, 0.35, 0.08], [9.2, 0.08, 0.03]]) {
       const o = ac.createOscillator(), g = ac.createGain();
-      o.type = 'sine'; o.frequency.value = freq * mult; g.gain.value = v;
+      o.type = 'sine'; o.frequency.value = freq * mult;
+      g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
       o.connect(g); g.connect(out);
-      o.start(t); o.stop(t + dur + 0.05);
+      o.start(t); o.stop(t + len + 0.05);
     }
   }
-  // Pops walk up and down the scale instead of jumping around, so a run of
+  // ----- background song -----
+  function note(dest, freq, t, len, vol, type = 'sine', attack = 0.01) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(g); g.connect(dest);
+    o.start(t); o.stop(t + len + 0.05);
+  }
+  function shaker(t, vol) {
+    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    src.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 6000;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+    src.connect(f); f.connect(g); g.connect(music);
+    src.start(t); src.stop(t + 0.1);
+  }
+  // A melody that wanders through the chord tones, a phrase per bar.
+  let melodyStep = 2, musicBeat = 0, musicTimer = null;
+  function scheduleBeat(t, beat) {
+    const bar = Math.floor(beat / 4), inBar = beat % 4, c = CHORDS[bar % CHORDS.length];
+    if (inBar === 0) {
+      note(music, mtof(c.bass), t, BEAT * 1.8, 0.22, 'triangle', 0.02);
+      for (const m of c.pad) note(music, mtof(m), t, BAR * 1.05, 0.035, 'triangle', 0.6);
+    }
+    if (inBar === 2) note(music, mtof(c.bass + 7), t, BEAT * 1.5, 0.14, 'triangle', 0.02);
+    // shaker on the off-beats
+    shaker(t + BEAT / 2, 0.05);
+    if (inBar === 1 || inBar === 3) shaker(t, 0.025);
+    // music-box melody: most beats get a note, some get two
+    const mel = [];
+    for (let m = 72; m <= 88; m++) if (c.tones.includes(m % 12)) mel.push(m);
+    const play = sub => {
+      melodyStep += [-1, -1, 1, 1, 2, -2][Math.floor(Math.random() * 6)];
+      melodyStep = Math.max(0, Math.min(mel.length - 1, melodyStep));
+      note(music, mtof(mel[melodyStep]), t + sub, 0.9, 0.05, 'sine', 0.005);
+    };
+    if (Math.random() < 0.75) play(0);
+    if (Math.random() < 0.3) play(BEAT / 2);
+  }
+  function startMusic() {
+    if (!ac || musicTimer) return;
+    musicStart = ac.currentTime + 0.4;
+    musicBeat = 0;
+    music.gain.setValueAtTime(0, ac.currentTime);
+    music.gain.linearRampToValueAtTime(0.55, ac.currentTime + 4);
+    musicTimer = setInterval(() => {
+      while (musicStart + musicBeat * BEAT < ac.currentTime + 0.4) {
+        const t = musicStart + musicBeat * BEAT;
+        if (t > ac.currentTime) scheduleBeat(t, musicBeat);
+        musicBeat++;
+      }
+    }, 100);
+  }
+  // Pops walk up and down the chord instead of jumping around, so a run of
   // pops plays a little tune.
-  let step = 4;
+  let step = 3;
   function nextNote() {
+    const sc = SCALE_NOW();
     step += [-2, -1, -1, 1, 1, 2][Math.floor(Math.random() * 6)];
-    if (step < 2) step = 3; if (step > SCALE.length - 1) step = SCALE.length - 3;
-    return SCALE[step];
+    if (step < 1) step = 2; if (step > sc.length - 1) step = sc.length - 3;
+    return sc[step];
   }
   // Shaking plays a soft rising arpeggio, longer for a bigger shake.
   let lastRattle = 0;
@@ -122,8 +206,9 @@
     const now = performance.now();
     if (now - lastRattle < 600) return;
     lastRattle = now;
-    const n = 3 + Math.floor(i * 3), base = Math.floor(Math.random() * 3);
-    for (let k = 0; k < n; k++) tone(SCALE[Math.min(SCALE.length - 1, base + k)], 1.1, 0.11, k * 0.09);
+    const sc = SCALE_NOW();
+    const n = 3 + Math.floor(i * 3), base = Math.floor(Math.random() * 2);
+    for (let k = 0; k < n; k++) tone(sc[Math.min(sc.length - 1, base + k)], 1.1, 0.11, k * BEAT / 4);
   }
 
   // ---------- state ----------
@@ -147,16 +232,33 @@
     if (!friendsUnlocked) bubbles.forEach(b => { b.kind = 'bear'; });
   };
 
-  function newBubble(fromBottom = false) {
-    const r = Math.min(W, H) * (0.1 + Math.random() * 0.1);
-    return {
-      x: r + Math.random() * (W - 2 * r),
-      y: fromBottom ? H + r + Math.random() * 100 : Math.random() * H,
-      r, vx: (Math.random() - 0.5) * 0.4, vy: -(0.3 + Math.random() * 0.5),
-      hue: Math.random() * 360, ph: Math.random() * 6.28, kind: pickKind()
-    };
+  // Size comes from the screen's area, so friends are just as big (and easy
+  // to grab) in portrait as in landscape.
+  function bubbleSize() {
+    return Math.min(Math.sqrt(W * H) * (0.085 + Math.random() * 0.05), Math.min(W, H) * 0.24);
   }
-  for (let i = 0; i < 8; i++) bubbles.push(newBubble());
+  // Somewhere to wander to. In portrait, mostly the lower part of the screen,
+  // where little hands reach.
+  function pickTarget(b, t) {
+    const top = H > W ? 0.2 : 0.12;
+    b.tx = b.r + Math.random() * (W - 2 * b.r);
+    b.ty = Math.max(b.r, H * (top + Math.random() * (0.95 - top)) - b.r * 0.5);
+    b.retarget = t + 2500 + Math.random() * 3500;
+  }
+  function newBubble(fromBottom = false) {
+    const r = bubbleSize();
+    const b = {
+      x: r + Math.random() * (W - 2 * r),
+      y: fromBottom ? H + r : r + Math.random() * (H - 2 * r),
+      r, vx: (Math.random() - 0.5) * 0.4, vy: fromBottom ? -(4 + Math.random() * 2) : 0,
+      hue: Math.random() * 360, ph: Math.random() * 6.28, kind: pickKind(),
+      hopAt: -1e9, nextHop: performance.now() + 1500 + Math.random() * 4000, callAt: -1e9
+    };
+    pickTarget(b, performance.now());
+    return b;
+  }
+  for (let i = 0; i < 7; i++) bubbles.push(newBubble());
+  addEventListener('resize', () => bubbles.forEach(b => { b.r = bubbleSize(); pickTarget(b, performance.now()); }));
 
   function burst(x, y, n, h, speed = 5) {
     for (let i = 0; i < n; i++) {
@@ -176,6 +278,7 @@
     const idx = bubbles.indexOf(b);
     if (idx < 0) return;
     bubbles.splice(idx, 1);
+    if (b === caller) { caller = null; nextCall = performance.now() + 3000; }
     burst(b.x, b.y, 22, b.hue, 6);
     ripple(b.x, b.y, b.hue);
     tone(nextNote(), 1.2, 0.2);
@@ -189,12 +292,14 @@
   function hitBubble(x, y) {
     for (let i = bubbles.length - 1; i >= 0; i--) {
       const b = bubbles[i];
-      if (Math.hypot(b.x - x, b.y - y) < b.r * 1.15) return b;
+      if (Math.hypot(b.x - x, b.y - y) < b.r * 1.3) return b;
     }
     return null;
   }
+  let lastTouch = 0;
   cv.addEventListener('pointerdown', e => {
     e.preventDefault();
+    lastTouch = performance.now();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     look = { x: e.clientX, y: e.clientY };
     const b = hitBubble(e.clientX, e.clientY);
@@ -203,8 +308,8 @@
       const h = (e.clientX / W) * 360;
       burst(e.clientX, e.clientY, 12, h, 4);
       ripple(e.clientX, e.clientY, h);
-      const note = SCALE[Math.min(SCALE.length - 1, Math.floor((e.clientX / W) * SCALE.length))];
-      tone(note, 1.0, 0.16);
+      const sc = SCALE_NOW();
+      tone(sc[Math.min(sc.length - 1, Math.floor((e.clientX / W) * sc.length))], 1.0, 0.16);
       buzz(1);
     }
     hue += 15;
@@ -214,14 +319,16 @@
     e.preventDefault();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     look = { x: e.clientX, y: e.clientY };
+    lastTouch = performance.now();
     const h = (performance.now() / 5) % 360;
     burst(e.clientX, e.clientY, 2, h, 1.6);
     const now = performance.now();
-    const i = Math.min(SCALE.length - 1, Math.floor((e.clientX / W) * SCALE.length));
+    const sc = SCALE_NOW();
+    const i = Math.min(sc.length - 1, Math.floor((e.clientX / W) * sc.length));
     // Only play when the finger moves onto a new note, and not too often.
     if (now - lastNote > 220 && i !== lastTrailNote) {
       lastNote = now; lastTrailNote = i;
-      tone(SCALE[i], 0.8, 0.07);
+      tone(sc[i], 0.8, 0.07);
     }
     if (now - lastTrailBuzz > 160) { lastTrailBuzz = now; buzz(1, 70, 'trail'); }
     const b = hitBubble(e.clientX, e.clientY);
@@ -271,6 +378,25 @@
       addEventListener('devicemotion', onMotion);
       addEventListener('deviceorientation', onOrient);
     } catch (e) {}
+  }
+
+  // ---------- calling ----------
+  // When nobody has touched the screen for a bit, one friend swims to the
+  // middle of the lower screen, hops, glows and sings "come catch me".
+  const CALL_MS = 3500;
+  let caller = null, nextCall = 0;
+  function updateCaller(t) {
+    if (caller && (t - caller.callAt > CALL_MS || !bubbles.includes(caller))) {
+      if (bubbles.includes(caller)) pickTarget(caller, t);
+      caller = null; nextCall = t + 2500;
+    }
+    if (!started || caller || bubbles.length === 0 || t < nextCall || t - lastTouch < 2500) return;
+    caller = bubbles[Math.floor(Math.random() * bubbles.length)];
+    caller.callAt = t;
+    caller.nextHop = t + 300;
+    caller.tx = W / 2 + (Math.random() - 0.5) * W * 0.3;
+    caller.ty = H * (H > W ? 0.62 : 0.55);
+    { const sc = SCALE_NOW(); tone(sc[5], 0.6, 0.1); tone(sc[3], 0.8, 0.1, BEAT / 2); }
   }
 
   // ---------- drawing ----------
@@ -430,10 +556,22 @@
     const r = b.r, kind = FACE[b.kind] ? b.kind : 'bear';
     const wob = 1 + Math.sin(t / 400 + b.ph) * 0.03;
     const a = turnAngle(b, t), c = Math.cos(a), sn = Math.sin(a);
+    // squash and stretch after a hop or a bounce off the edge
+    const hk = (t - b.hopAt) / 600;
+    const sq = hk >= 0 && hk < 1 ? Math.sin(hk * Math.PI * 2.5) * (1 - hk) * 0.2 : 0;
     ctx.save();
     ctx.translate(b.x, b.y);
+    // a friend calling to be caught glows and pulses
+    const ck = (t - b.callAt) / CALL_MS;
+    if (ck >= 0 && ck < 1) {
+      const fade = Math.min(1, ck * 6, (1 - ck) * 4);
+      const pulse = 0.5 + 0.5 * Math.sin(t / 160);
+      ctx.strokeStyle = `hsla(${b.hue},100%,70%,${(0.4 + pulse * 0.5) * fade})`;
+      ctx.lineWidth = r * 0.09;
+      ctx.beginPath(); ctx.arc(0, 0, r * (1.2 + pulse * 0.12), 0, 6.283); ctx.stroke();
+    }
     ctx.rotate(Math.sin(t / 2300 + b.ph * 2) * 0.12);
-    ctx.scale(wob, 1 / wob);
+    ctx.scale(wob * (1 + sq), (1 - sq) / wob);
     // ears/tufts squash as the head turns side-on
     ctx.save();
     ctx.scale(0.25 + Math.abs(c) * 0.75, 1);
@@ -465,19 +603,41 @@
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
 
     // bubbles
+    updateCaller(t);
     for (const b of bubbles) {
+      // wander towards a target with a springy, swimming motion
+      if (t > b.retarget && b !== caller) pickTarget(b, t);
+      const dx = b.tx - b.x, dy = b.ty - b.y, dist = Math.hypot(dx, dy) || 1;
+      const pull = b === caller ? 0.1 : 0.06;
+      b.vx += (dx / dist) * Math.min(pull, dist * 0.0015);
+      b.vy += (dy / dist) * Math.min(pull, dist * 0.0015);
+      // a little side-to-side swim so nobody sits still
+      b.vx += Math.sin(t / 650 + b.ph * 3) * 0.02;
+      // happy hops now and then (more often while calling)
+      if (t > b.nextHop) {
+        b.vy -= 1.8 + Math.random();
+        b.vx += (Math.random() - 0.5) * 2;
+        b.hopAt = t;
+        b.nextHop = t + (b === caller ? 550 + Math.random() * 300 : 2500 + Math.random() * 5000);
+      }
+      // reach towards a finger that is close, so near misses still catch
+      for (const p of pointers.values()) {
+        const fx = p.x - b.x, fy = p.y - b.y, fd = Math.hypot(fx, fy) || 1;
+        if (fd < b.r * 3) { b.vx += (fx / fd) * 0.5; b.vy += (fy / fd) * 0.5; }
+      }
       b.vx += tilt.x * 0.06;
       b.vy += tilt.y * 0.03;
-      b.vy -= 0.004;
-      b.vx *= 0.985; b.vy *= 0.985;
-      const minUp = -0.25;
-      if (Math.abs(tilt.x) < 0.1 && b.vy > minUp) b.vy += (minUp - b.vy) * 0.02;
+      b.vx *= 0.975; b.vy *= 0.975;
       b.x += b.vx; b.y += b.vy;
-      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx); }
-      if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx); }
-      if (b.y < -b.r * 1.2) { b.y = H + b.r; b.x = b.r + Math.random() * (W - 2 * b.r); b.vy = -0.4; }
-      if (b.y > H + b.r * 2) { b.y = H + b.r * 2; b.vy = -0.5; }
+      // bounce off every edge with a squish, so friends stay on screen
+      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx) * 0.8; if (b.vx > 1) b.hopAt = t; }
+      if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx) * 0.8; if (b.vx < -1) b.hopAt = t; }
+      if (b.y < b.r) { b.y = b.r; b.vy = Math.abs(b.vy) * 0.8; if (b.vy > 1) b.hopAt = t; }
+      if (b.y > H - b.r && b.vy > 0) { b.y = H - b.r; b.vy = -Math.abs(b.vy) * 0.8; if (b.vy < -1) b.hopAt = t; }
+      if (b.y > H + b.r) b.y = H + b.r;
     }
+    // a finger held still catches whoever swims into it
+    for (const p of pointers.values()) { const b = hitBubble(p.x, p.y); if (b) pop(b); }
     // soft bubble-bubble bounce
     for (let i = 0; i < bubbles.length; i++) for (let j = i + 1; j < bubbles.length; j++) {
       const a = bubbles[i], c = bubbles[j];
@@ -524,9 +684,8 @@
   document.getElementById('go').addEventListener('click', async () => {
     initAudio();
     buzz(1, 70, 'start');
-    tone(SCALE[0], 1.0, 0.16);
-    tone(SCALE[2], 1.0, 0.16, 0.14);
-    tone(SCALE[4], 1.4, 0.16, 0.28);
+    { const sc = SCALE_NOW(); tone(sc[0], 1.0, 0.16); tone(sc[1], 1.0, 0.16, 0.14); tone(sc[2], 1.4, 0.16, 0.28); }
+    startMusic();
     const p = enableMotion();
     try { if (navigator.wakeLock) navigator.wakeLock.request('screen'); } catch (e) {}
     document.getElementById('start').style.display = 'none';
@@ -542,6 +701,7 @@
     });
   }
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && ac) ac.suspend();
     if (document.visibilityState === 'visible') {
       try { if (started && navigator.wakeLock) navigator.wakeLock.request('screen'); } catch (e) {}
       if (ac && ac.state === 'suspended') ac.resume();
