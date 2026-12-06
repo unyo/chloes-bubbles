@@ -68,18 +68,27 @@
   }
 
   // ---------- audio ----------
-  // A gentle, bouncy background song (oom-pah bass, soft pad, a looping
-  // 8-bar music-box tune and a quiet shaker) over four chords: C, Am, F, G. Every sound the child
-  // makes is a soft wooden marimba note picked from whichever chord is
-  // playing right now, so taps always fit the music.
-  let ac = null, master = null, verb = null, music = null, noiseBuf = null;
-  const BPM = 96, BEAT = 60 / BPM, BAR = BEAT * 4;
+  // A cozy town-square song in the spirit of old 2D online RPG towns:
+  // a warm string pad, a breathy flute melody, a soft electric-piano
+  // arpeggio, a round bass and brushed shaker, all with a swung (shuffle)
+  // groove and a reverb "room". The form is A A' B (16 bars) over a
+  // IV-V-iii-vi progression with 7th chords, then a ii-V-I bridge. Every
+  // sound the child makes is a soft marimba note picked from whichever
+  // chord is playing right now, so taps always fit the music.
+  let ac = null, master = null, verb = null, hall = null, music = null, noiseBuf = null;
+  const BPM = 92, BEAT = 60 / BPM, BAR = BEAT * 4;
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+  // pad: a close voicing around middle C; tones: the triad, used for taps
+  const Fmaj7 = { bass: 29, pad: [57, 60, 64, 65], tones: [5, 9, 0] };
+  const G     = { bass: 31, pad: [55, 59, 62, 67], tones: [7, 11, 2] };
+  const G7    = { bass: 31, pad: [55, 59, 62, 65], tones: [7, 11, 2] };
+  const Em7   = { bass: 28, pad: [55, 59, 62, 64], tones: [4, 7, 11] };
+  const Am7   = { bass: 33, pad: [55, 60, 64, 69], tones: [9, 0, 4] };
+  const Dm7   = { bass: 26, pad: [57, 60, 62, 65], tones: [2, 5, 9] };
+  const Cmaj7 = { bass: 24, pad: [55, 59, 60, 64], tones: [0, 4, 7] };
   const CHORDS = [
-    { bass: 36, pad: [55, 60, 64], tones: [0, 4, 7] },  // C
-    { bass: 33, pad: [52, 57, 60], tones: [9, 0, 4] },  // Am
-    { bass: 29, pad: [53, 57, 60], tones: [5, 9, 0] },  // F
-    { bass: 31, pad: [55, 59, 62], tones: [7, 11, 2] }, // G
+    Fmaj7, G, Em7, Am7,  Fmaj7, G, Em7, Am7,   // A, A'
+    Dm7, G7, Cmaj7, Am7,  Dm7, Em7, Fmaj7, G,  // B
   ];
   let musicStart = 0;
   function chordAt(time) {
@@ -109,9 +118,22 @@
       const fb = ac.createGain(); fb.gain.value = 0.3;
       const damp = ac.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 1800;
       verb.connect(d); d.connect(damp); damp.connect(fb); fb.connect(d); damp.connect(master);
+      // A soft "room" reverb made from a short burst of fading noise.
+      hall = ac.createConvolver();
+      const len = ac.sampleRate * 2.4, ir = ac.createBuffer(2, len, ac.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d2 = ir.getChannelData(ch);
+        for (let i = 0; i < len; i++) d2[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.5);
+      }
+      hall.buffer = ir;
+      const hallOut = ac.createGain(); hallOut.gain.value = 0.5;
+      hall.connect(hallOut); hallOut.connect(master);
       // The background song sits well under the taps.
       music = ac.createGain(); music.gain.value = 0;
-      music.connect(master); music.connect(verb);
+      music.connect(master);
+      const send = ac.createGain(); send.gain.value = 0.6;
+      music.connect(send); send.connect(hall);
+      verb.connect(hall);
       noiseBuf = ac.createBuffer(1, ac.sampleRate * 0.2, ac.sampleRate);
       const nd = noiseBuf.getChannelData(0);
       for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
@@ -154,51 +176,119 @@
     src.connect(f); f.connect(g); g.connect(music);
     src.start(t); src.stop(t + 0.1);
   }
-  // A bouncy town-square tune: an "oom-pah" pizzicato bass, soft chord
-  // plucks on the off-beats and a fixed 8-bar music-box melody that loops,
-  // so it has a pattern you can hum along to.
   let musicBeat = 0, musicTimer = null;
-  const EIGHTH = BEAT / 2;
-  // [midi note, length in eighths], one row per bar (8 eighths each)
+  const EIGHTH = BEAT / 2, SWING = 0.64; // off-beat eighths land late: a shuffle
+  const at8 = e => Math.floor(e / 2) * BEAT + (e % 2 ? BEAT * SWING : 0);
+  // The flute melody: [midi note or 0 for a rest, length in eighths], a bar
+  // per row (8 eighths each). Mostly steps, long notes on strong beats, and
+  // the second phrase answers the first.
   const MELODY = [
-    [[64, 2], [67, 2], [72, 2], [67, 1], [64, 1]],            // C
-    [[69, 2], [67, 1], [64, 1], [60, 2], [64, 2]],            // Am
-    [[65, 2], [69, 2], [72, 2], [69, 2]],                     // F
-    [[67, 4], [62, 2], [59, 2]],                              // G
-    [[64, 1], [67, 1], [72, 1], [67, 1], [64, 2], [60, 2]],   // C
-    [[60, 1], [64, 1], [69, 2], [67, 2], [64, 2]],            // Am
-    [[65, 1], [69, 1], [72, 2], [74, 2], [72, 1], [69, 1]],   // F
+    [[69, 2], [72, 2], [76, 3], [74, 1]],                     // Fmaj7
+    [[74, 2], [71, 2], [67, 2], [69, 1], [71, 1]],            // G
+    [[71, 3], [67, 1], [76, 4]],                              // Em7
+    [[72, 2], [71, 2], [69, 4]],                              // Am7
+    [[69, 2], [72, 2], [77, 3], [76, 1]],                     // Fmaj7
+    [[74, 2], [79, 2], [77, 2], [76, 1], [74, 1]],            // G
+    [[76, 3], [74, 1], [71, 2], [67, 2]],                     // Em7
+    [[69, 6], [0, 2]],                                        // Am7
+    [[77, 1], [76, 1], [74, 2], [69, 2], [74, 2]],            // Dm7
+    [[77, 1], [76, 1], [74, 2], [71, 4]],                     // G7
+    [[76, 2], [79, 2], [76, 2], [72, 2]],                     // Cmaj7
+    [[72, 2], [71, 1], [69, 1], [76, 4]],                     // Am7
+    [[77, 3], [76, 1], [74, 2], [72, 2]],                     // Dm7
+    [[71, 3], [72, 1], [74, 2], [76, 2]],                     // Em7
+    [[77, 2], [76, 2], [72, 2], [69, 2]],                     // Fmaj7
     [[71, 2], [74, 2], [67, 4]],                              // G
   ];
-  function bell(freq, t, vol) {
-    note(music, freq, t, 1.1, vol, 'sine', 0.004);
-    note(music, freq * 2, t, 0.25, vol * 0.25, 'sine', 0.004);
+  // breathy flute: soft attack, held note, gentle vibrato that comes in late
+  function flute(freq, t, len, vol) {
+    const o = ac.createOscillator(), o2 = ac.createOscillator(), g = ac.createGain(), g2 = ac.createGain();
+    const lfo = ac.createOscillator(), lg = ac.createGain();
+    o.type = 'sine'; o.frequency.value = freq;
+    o2.type = 'triangle'; o2.frequency.value = freq * 2; g2.gain.value = 0.12;
+    lfo.frequency.value = 5.2; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(freq * 0.006, t + Math.min(0.5, len));
+    lfo.connect(lg); lg.connect(o.frequency); lg.connect(o2.frequency);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.06);
+    g.gain.setValueAtTime(vol * 0.85, t + Math.max(0.07, len - 0.05));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.35);
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(music);
+    for (const x of [o, o2, lfo]) { x.start(t); x.stop(t + len + 0.4); }
   }
-  function pluck(freq, t, vol) { note(music, freq, t, 0.22, vol, 'triangle', 0.005); }
+  // warm string pad: two slightly detuned saws per note through a low filter
+  function pad(notes, t, len) {
+    const f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'lowpass'; f.frequency.value = 900; f.Q.value = 0.4;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.012, t + 0.5);
+    g.gain.setValueAtTime(0.012, t + len - 0.1);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.7);
+    f.connect(g); g.connect(music);
+    for (const m of notes) for (const d of [-7, 7]) {
+      const o = ac.createOscillator();
+      o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = d;
+      o.connect(f); o.start(t); o.stop(t + len + 0.8);
+    }
+  }
+  // soft electric piano: a sine with a little bell on top
+  function keys(freq, t, vol) {
+    note(music, freq, t, 1.0, vol, 'sine', 0.008);
+    note(music, freq * 3, t, 0.12, vol * 0.12, 'sine', 0.004);
+  }
+  // round bass: triangle through a low filter
+  function bass(freq, t, len, vol) {
+    const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain();
+    o.type = 'triangle'; o.frequency.value = freq;
+    f.type = 'lowpass'; f.frequency.value = 500;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(vol * 0.5, t + len * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(f); f.connect(g); g.connect(music);
+    o.start(t); o.stop(t + len + 0.05);
+  }
+  function kick(t, vol) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o.connect(g); g.connect(music); o.start(t); o.stop(t + 0.25);
+  }
+  const ARP = [0, 1, 2, 3, 2, 1, 2, 1]; // which pad note each eighth plays
   function scheduleBeat(t, beat) {
     const bar = Math.floor(beat / 4), inBar = beat % 4, c = CHORDS[bar % CHORDS.length];
-    // oom (bass on 1 and 3) ... pah (chord pluck on 2 and 4)
-    if (inBar === 0) pluck(mtof(c.bass + 12), t, 0.24);
-    if (inBar === 2) pluck(mtof(c.bass + 19), t, 0.18);
-    if (inBar === 1 || inBar === 3) for (const m of c.pad) pluck(mtof(m), t, 0.045);
-    // a soft pad underneath to keep it warm
-    if (inBar === 0) for (const m of c.pad) note(music, mtof(m), t, BAR * 1.05, 0.02, 'triangle', 0.6);
-    shaker(t + EIGHTH, 0.04);
-    // the melody, a bar at a time
+    const barT = t - inBar * BEAT;
     if (inBar === 0) {
-      let at = 0;
+      pad(c.pad, t, BAR);
+      // the melody, a bar at a time, on the swung grid
+      let e = 0;
       for (const [m, len] of MELODY[bar % MELODY.length]) {
-        bell(mtof(m), t + at * EIGHTH, 0.06);
-        at += len;
+        if (m) flute(mtof(m), barT + at8(e), at8(e + len) - at8(e) - 0.03, 0.07);
+        e += len;
       }
     }
+    // bass: root on 1, fifth on 3, and a swung pickup into the next bar
+    if (inBar === 0) bass(mtof(c.bass + 12), t, BEAT * 1.6, 0.22);
+    if (inBar === 2) bass(mtof(c.bass + 19), t, BEAT * 1.2, 0.16);
+    if (inBar === 3) {
+      const next = CHORDS[(bar + 1) % CHORDS.length];
+      bass(mtof(next.bass + 12 + (next.bass > c.bass ? -1 : 1)), barT + at8(7), BEAT * 0.4, 0.1);
+    }
+    // electric-piano arpeggio an octave up, two swung eighths per beat
+    for (let k = 0; k < 2; k++) {
+      const e = inBar * 2 + k;
+      keys(mtof(c.pad[ARP[e]] + 12), barT + at8(e), k ? 0.018 : 0.025);
+    }
+    // a soft heartbeat kick on 1 and 3, brushed shaker on the swung off-beats
+    if (inBar === 0 || inBar === 2) kick(t, 0.12);
+    shaker(barT + at8(inBar * 2 + 1), 0.035);
+    if (inBar === 1 || inBar === 3) shaker(t, 0.02);
   }
   function startMusic() {
     if (!ac || musicTimer) return;
     musicStart = ac.currentTime + 0.4;
     musicBeat = 0;
     music.gain.setValueAtTime(0, ac.currentTime);
-    music.gain.linearRampToValueAtTime(0.55, ac.currentTime + 4);
+    music.gain.linearRampToValueAtTime(0.32, ac.currentTime + 4);
     musicTimer = setInterval(() => {
       while (musicStart + musicBeat * BEAT < ac.currentTime + 0.4) {
         const t = musicStart + musicBeat * BEAT;
