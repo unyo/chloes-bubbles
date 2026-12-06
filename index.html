@@ -68,8 +68,9 @@
   }
 
   // ---------- audio ----------
-  // An upbeat, bouncy dance-pop song, made entirely here with the Web Audio
-  // API (no samples or recordings). It follows common synth and mixing
+  // A funky kids' disco song (four-on-the-floor kick, open hats, octave
+  // bass, brass stabs, wah guitar, congas and a playful lead), made
+  // entirely here with the Web Audio API (no samples or recordings). It follows common synth and mixing
   // practice: drums synthesised from tuned sines and filtered noise, a
   // funky bass with a filter envelope, a wide detuned-saw ("supersaw")
   // chord pad that pumps with the kick, a bright lead with delayed vibrato,
@@ -79,18 +80,19 @@
   // whichever chord is playing right now, so taps always fit the music.
   let ac = null, master = null, verb = null, hall = null, music = null, noiseBuf = null;
   let musicVerb = null, duck = null, leadEcho = null, musicOut = null;
-  const MUSIC_OUT = 0.16; // overall song volume, after the compressor
-  const BPM = 120, BEAT = 60 / BPM, BAR = BEAT * 4, STEP = BEAT / 4;
+  const MUSIC_OUT = 0.14; // overall song volume, after the compressor
+  const BPM = 116, BEAT = 60 / BPM, BAR = BEAT * 4, STEP = BEAT / 4;
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
   // bass: root note; pad: chord voicing around middle C; tones: triad for taps
-  const C  = { bass: 36, pad: [60, 64, 67, 72], tones: [0, 4, 7] };
-  const Am = { bass: 33, pad: [60, 64, 69, 72], tones: [9, 0, 4] };
-  const F  = { bass: 41, pad: [60, 65, 69, 72], tones: [5, 9, 0] };
-  const G  = { bass: 43, pad: [59, 62, 67, 71], tones: [7, 11, 2] };
-  const Em = { bass: 40, pad: [59, 64, 67, 71], tones: [4, 7, 11] };
+  const C  = { bass: 36, pad: [60, 64, 67], tones: [0, 4, 7] };
+  const Am = { bass: 33, pad: [60, 64, 69], tones: [9, 0, 4] };
+  const Dm = { bass: 38, pad: [62, 65, 69], tones: [2, 5, 9] };
+  const F  = { bass: 41, pad: [60, 65, 69], tones: [5, 9, 0] };
+  const G  = { bass: 31, pad: [59, 62, 67], tones: [7, 11, 2] };
+  const Em = { bass: 40, pad: [59, 64, 67], tones: [4, 7, 11] };
   const CHORDS = [
-    C, Am, F, G,  C, Am, F, G,     // A: the hook
-    F, G, Em, Am,  F, G, C, G,     // B: the answer, leading back round
+    C, Am, Dm, G,  C, Am, Dm, G,   // A: brass calls, lead answers
+    F, G, Em, Am,  F, G, C, G,     // B: the lead sings, brass punches
   ];
   let musicStart = 0;
   function chordAt(time) {
@@ -141,7 +143,10 @@
       music.connect(glue); glue.connect(musicOut); musicOut.connect(ac.destination);
       // reverb send (for clap, pad and lead; never kick or bass)
       musicVerb = ac.createGain(); musicVerb.gain.value = 0.35;
-      musicVerb.connect(hall);
+      // the song's reverb returns into the song's own bus, so its level
+      // follows the song's volume
+      const mHall = ac.createConvolver(); mHall.buffer = ir;
+      musicVerb.connect(mHall); mHall.connect(music);
       // the pad goes through a "duck" gain that the kick pushes down, so the
       // chords pump in time (the classic sidechain sound)
       duck = ac.createGain(); duck.connect(music);
@@ -293,45 +298,107 @@
     f.connect(hp); hp.connect(g); out(g, 0, 0.3);
     const e = ac.createGain(); e.gain.value = 0.35; g.connect(e); e.connect(leadEcho);
   }
-  // Bass groove in 16th steps: [step, semitones above the root, length]
-  const BASS = [[0, 0, 2], [3, 12, 1], [6, 0, 1], [8, 0, 2], [10, 7, 1], [11, 12, 1], [14, 7, 1]];
-  // The lead tune: one row per bar, [step, midi note, length in steps]
-  const MELODY = [
-    [[0, 76, 2], [2, 76, 2], [4, 79, 3], [8, 76, 2], [10, 74, 2], [12, 72, 4]],   // C
-    [[0, 72, 2], [2, 72, 2], [4, 76, 3], [8, 74, 2], [10, 72, 2], [12, 69, 4]],   // Am
-    [[0, 69, 2], [2, 72, 2], [4, 77, 3], [8, 76, 2], [10, 77, 2], [12, 76, 4]],   // F
-    [[0, 74, 2], [2, 74, 2], [4, 71, 2], [6, 67, 2], [8, 71, 2], [10, 74, 2], [12, 79, 4]], // G
-    [[0, 76, 2], [2, 76, 2], [4, 79, 3], [8, 76, 2], [10, 74, 2], [12, 72, 4]],   // C
-    [[0, 72, 2], [2, 72, 2], [4, 76, 3], [8, 74, 2], [10, 72, 2], [12, 69, 4]],   // Am
-    [[0, 69, 2], [2, 72, 2], [4, 77, 3], [8, 76, 2], [10, 77, 2], [12, 81, 4]],   // F
-    [[0, 79, 2], [2, 77, 2], [4, 76, 2], [6, 74, 6]],                             // G
-    [[0, 81, 6], [6, 79, 2], [8, 77, 4], [12, 76, 4]],                            // F
-    [[0, 74, 6], [6, 76, 2], [8, 77, 4], [12, 74, 4]],                            // G
-    [[0, 76, 6], [6, 79, 2], [8, 79, 4], [12, 76, 4]],                            // Em
-    [[0, 72, 8], [8, 76, 4], [12, 69, 4]],                                        // Am
-    [[0, 81, 4], [4, 79, 4], [8, 77, 4], [12, 81, 4]],                            // F
-    [[0, 79, 4], [4, 77, 4], [8, 74, 4], [12, 71, 4]],                            // G
-    [[0, 72, 2], [2, 76, 2], [4, 79, 4], [8, 76, 2], [10, 79, 2], [12, 84, 4]],   // C
-    [[0, 74, 4], [8, 67, 2], [10, 69, 2], [12, 71, 4]],                           // G
-  ];
+  // ----- brass section: three detuned saws per note, filter swells open -----
+  function brass(notes, t, len, v) {
+    const f = ac.createBiquadFilter(), hp = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'lowpass'; f.Q.value = 2;
+    f.frequency.setValueAtTime(700, t); f.frequency.exponentialRampToValueAtTime(3800, t + 0.035);
+    f.frequency.setTargetAtTime(1900, t + 0.05, 0.08);
+    hp.type = 'highpass'; hp.frequency.value = 250;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.02);
+    g.gain.setTargetAtTime(v * 0.7, t + 0.05, 0.06);
+    g.gain.setValueAtTime(v * 0.7, t + Math.max(0.06, len - 0.03)); g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.07);
+    for (const m of notes) for (const d of [-8, 8]) {
+      const o = ac.createOscillator();
+      o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = d;
+      // a little pitch scoop up into the note, like a real horn
+      o.detune.setValueAtTime(d - 40, t); o.detune.linearRampToValueAtTime(d, t + 0.04);
+      o.connect(f); o.start(t); o.stop(t + len + 0.1);
+    }
+    f.connect(hp); hp.connect(g); out(g, 0.15, 0.35);
+  }
+  // ----- wah guitar: a muted chord through a band-pass that sweeps up -----
+  function wah(notes, t, v, pan = -0.35) {
+    const f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'bandpass'; f.Q.value = 6;
+    f.frequency.setValueAtTime(450, t); f.frequency.exponentialRampToValueAtTime(2200, t + 0.09);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    for (const m of notes) for (const d of [0]) {
+      const o = ac.createOscillator();
+      o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = d;
+      o.connect(f); o.start(t); o.stop(t + 0.15);
+    }
+    f.connect(g); out(g, pan, 0.15);
+  }
+  // ----- congas: a tuned skin that drops slightly in pitch -----
+  function conga(t, hz, v) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(hz * 1.25, t); o.frequency.exponentialRampToValueAtTime(hz, t + 0.025);
+    g.gain.setValueAtTime(v, t); g.gain.setTargetAtTime(0, t + 0.005, 0.05);
+    o.connect(g); out(g, hz > 300 ? 0.4 : -0.1, 0.15); o.start(t); o.stop(t + 0.3);
+  }
+  // ----- shaker: a soft scrape of noise -----
+  function scrape(t, v) {
+    const n = noise(t, 0.06), f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'bandpass'; f.frequency.value = 5500; f.Q.value = 1.2;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    n.connect(f); f.connect(g); out(g, 0.5);
+  }
+  // Disco octave bass in 16th steps: [step, semitones above the root, length]
+  const BASS = [[0, 0, 2], [2, 12, 1], [4, 0, 1], [6, 12, 1], [7, 0, 1], [8, 0, 2], [10, 12, 1], [12, 0, 1], [14, 12, 1], [15, 7, 1]];
+  // Brass "call" riff and lead "answer" in section A; lead tune in B.
+  // [step, midi note, length in steps]
+  const CALL = (top, hi) => [[0, top, 2], [3, top, 1], [6, top - 3, 2], [10, top, 1], [12, hi, 3]];
+  const BRASS = { 0: CALL(79, 81), 2: CALL(77, 81), 4: CALL(79, 81), 6: CALL(77, 81),
+    15: [[0, 79, 2], [3, 79, 1], [6, 77, 2], [8, 74, 2], [12, 79, 3]] };
+  const LEAD = {
+    1: [[0, 76, 1], [2, 74, 1], [4, 72, 2], [7, 69, 1], [8, 72, 2], [12, 76, 3]],
+    3: [[0, 79, 1], [2, 77, 1], [4, 74, 2], [7, 71, 1], [8, 74, 2], [12, 67, 3]],
+    5: [[0, 76, 1], [2, 74, 1], [4, 72, 2], [7, 69, 1], [8, 72, 2], [12, 76, 3]],
+    7: [[0, 79, 1], [2, 77, 1], [4, 74, 1], [6, 72, 1], [8, 74, 2], [10, 76, 2], [12, 77, 4]],
+    8: [[0, 81, 3], [3, 79, 1], [4, 77, 2], [6, 76, 2], [8, 77, 4], [14, 72, 2]],
+    9: [[0, 74, 3], [3, 76, 1], [4, 77, 2], [6, 79, 2], [8, 74, 6]],
+    10: [[0, 79, 3], [3, 77, 1], [4, 76, 2], [6, 74, 2], [8, 76, 4], [14, 71, 2]],
+    11: [[0, 72, 3], [3, 74, 1], [4, 76, 4], [8, 81, 4], [12, 79, 4]],
+    12: [[0, 81, 3], [3, 79, 1], [4, 77, 2], [6, 76, 2], [8, 77, 4], [14, 72, 2]],
+    13: [[0, 79, 2], [2, 81, 2], [4, 83, 4], [8, 79, 4]],
+    14: [[0, 84, 6], [8, 79, 2], [10, 76, 2], [12, 72, 4]],
+  };
+  // Wah guitar "chicka" rhythm and conga pattern, in 16th steps
+  const WAH = [2, 3, 6, 10, 11, 14];
+  const CONGA_HI = [3, 7, 10, 11, 15], CONGA_LO = [6, 14];
   function scheduleBeat(t, beat) {
     const bar = Math.floor(beat / 4), inBar = beat % 4, i = bar % CHORDS.length, c = CHORDS[i];
-    const barT = t - inBar * BEAT, B = i >= 8;
+    const B = i >= 8;
     for (let k = 0; k < 4; k++) {
       const st = inBar * 4 + k, at = t + k * STEP + (Math.random() - 0.5) * 0.004;
-      // drums: four on the floor, claps on 2 and 4, hats on the off-beats
+      // drums: four on the floor, claps on 2 and 4, disco open hats on the
+      // off-beats, light closed hats and shaker in between
       if (k === 0) kick(t, 0.9);
-      if (k === 0 && (inBar === 1 || inBar === 3)) clap(at, human(0.45));
-      if (k === 2) hat(at, human(B ? 0.16 : 0.12), B && inBar === 3);
-      if (k % 2 === 1) hat(at, human(0.05), false, -0.25);
-      // a little clap roll into the top of the song
-      if (i === 15 && inBar === 3 && k) clap(at, 0.18 + k * 0.08);
-      // bass
-      for (const [s0, semi, len] of BASS) if (s0 === st) bass(c.bass + semi, at, len * STEP * 0.9, human(0.32, 0.1));
-      // lead
-      for (const [s0, m, len] of MELODY[i]) if (s0 === st) lead(m, at, len * STEP * 0.92, human(0.11, 0.1));
+      if (k === 0 && (inBar === 1 || inBar === 3)) clap(at, human(0.42));
+      if (k === 2) hat(at, human(0.13), true);
+      if (k === 1 || k === 3) hat(at, human(0.04), false, -0.25);
+      if (k % 2) scrape(at, human(0.05));
+      if (CONGA_HI.includes(st)) conga(at, 340, human(0.22));
+      if (CONGA_LO.includes(st)) conga(at, 230, human(0.28));
+      // drum fill back to the top
+      if (i === 15 && inBar === 3) clap(at, 0.15 + k * 0.08);
+      // bass, wah guitar
+      for (const [s0, semi, len] of BASS) if (s0 === st) bass(c.bass + semi + 12 * (c.bass < 34), at, len * STEP * 0.85, human(0.3, 0.1));
+      if (WAH.includes(st)) wah(c.pad, at, human(0.13));
+      // brass calls (with a harmony a third or so below) and the lead
+      if (BRASS[i]) for (const [s0, m, len] of BRASS[i]) if (s0 === st) {
+        const below = c.pad.map(p => p + 12).filter(p => p < m).pop() || m - 4;
+        brass([m, below], at, len * STEP * 0.9, human(0.06, 0.1));
+      }
+      if (B && (st === 6 || st === 14) && i !== 15) brass(c.pad.map(p => p + 12), at, STEP * 0.9, 0.04);
+      if (LEAD[i]) for (const [s0, m, len] of LEAD[i]) if (s0 === st) lead(m, at, len * STEP * 0.92, human(0.1, 0.1));
     }
-    if (inBar === 0) supersaw(c.pad, barT, BAR - 0.02, B ? 0.03 : 0.024);
+    // a soft chord bed underneath so it never feels empty
+    if (inBar === 0) supersaw(c.pad, t, BAR - 0.02, 0.012);
   }
   const MUSIC_LEVEL = 0.5; // level into the song's compressor
   function startMusic() {
