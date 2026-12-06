@@ -68,28 +68,29 @@
   }
 
   // ---------- audio ----------
-  // A gentle waltz in 3/4, in the spirit of a cozy forest town in an old 2D
-  // online RPG. Everything is soft and sustained, nothing plucked or struck:
-  // an ocarina melody, bowed "oom-pah-pah" strings, a round bass, a high
-  // string pad that lifts the second half, a breathy counter-melody and a
-  // whisper of shaker, all in a reverb room. Every sound the child makes is
-  // a soft bubble "bloop" pitched to whichever chord is playing right now,
-  // so taps always fit the music.
+  // An upbeat, bouncy dance-pop song, made entirely here with the Web Audio
+  // API (no samples or recordings). It follows common synth and mixing
+  // practice: drums synthesised from tuned sines and filtered noise, a
+  // funky bass with a filter envelope, a wide detuned-saw ("supersaw")
+  // chord pad that pumps with the kick, a bright lead with delayed vibrato,
+  // low cuts on everything but kick and bass, a reverb send, and a glue
+  // compressor on the music bus. 16 bars: an 8-bar hook, then an 8-bar
+  // answer. Every sound the child makes is a soft bubble "bloop" pitched to
+  // whichever chord is playing right now, so taps always fit the music.
   let ac = null, master = null, verb = null, hall = null, music = null, noiseBuf = null;
-  const BPM = 108, BEAT = 60 / BPM, BEATS_PER_BAR = 3, BAR = BEAT * BEATS_PER_BAR;
+  let musicVerb = null, duck = null, leadEcho = null, musicOut = null;
+  const MUSIC_OUT = 0.16; // overall song volume, after the compressor
+  const BPM = 120, BEAT = 60 / BPM, BAR = BEAT * 4, STEP = BEAT / 4;
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
-  // strings: a close voicing around middle C; tones: the triad, used for taps
-  const C   = { bass: 36, strings: [60, 64, 67], tones: [0, 4, 7] };
-  const Am  = { bass: 33, strings: [60, 64, 69], tones: [9, 0, 4] };
-  const Dm7 = { bass: 38, strings: [60, 65, 69], tones: [2, 5, 9] };
-  const G7  = { bass: 31, strings: [59, 62, 65], tones: [7, 11, 2] };
-  const E7  = { bass: 40, strings: [62, 64, 68], tones: [4, 8, 11] };
-  const F   = { bass: 41, strings: [60, 65, 69], tones: [5, 9, 0] };
-  const G   = { bass: 43, strings: [59, 62, 67], tones: [7, 11, 2] };
-  const Em  = { bass: 40, strings: [59, 64, 67], tones: [4, 7, 11] };
+  // bass: root note; pad: chord voicing around middle C; tones: triad for taps
+  const C  = { bass: 36, pad: [60, 64, 67, 72], tones: [0, 4, 7] };
+  const Am = { bass: 33, pad: [60, 64, 69, 72], tones: [9, 0, 4] };
+  const F  = { bass: 41, pad: [60, 65, 69, 72], tones: [5, 9, 0] };
+  const G  = { bass: 43, pad: [59, 62, 67, 71], tones: [7, 11, 2] };
+  const Em = { bass: 40, pad: [59, 64, 67, 71], tones: [4, 7, 11] };
   const CHORDS = [
-    C, Am, Dm7, G7,  C, E7, Am, F,     // A: the tune
-    F, G, Em, Am,    Dm7, G7, C, C,    // B: the answer, then home
+    C, Am, F, G,  C, Am, F, G,     // A: the hook
+    F, G, Em, Am,  F, G, C, G,     // B: the answer, leading back round
   ];
   let musicStart = 0;
   function chordAt(time) {
@@ -129,13 +130,27 @@
       hall.buffer = ir;
       const hallOut = ac.createGain(); hallOut.gain.value = 0.5;
       hall.connect(hallOut); hallOut.connect(master);
-      // The background song sits well under the taps.
-      music = ac.createGain(); music.gain.value = 0;
-      music.connect(master);
-      const send = ac.createGain(); send.gain.value = 0.6;
-      music.connect(send); send.connect(hall);
       verb.connect(hall);
-      noiseBuf = ac.createBuffer(1, ac.sampleRate * 0.2, ac.sampleRate);
+      // The song has its own bus: instruments -> music (level) -> glue
+      // compressor -> speakers. It skips the taps' soft low-pass so the hats
+      // and lead stay bright.
+      music = ac.createGain(); music.gain.value = 0;
+      const glue = ac.createDynamicsCompressor();
+      glue.threshold.value = -16; glue.ratio.value = 3; glue.attack.value = 0.01; glue.release.value = 0.15; glue.knee.value = 8;
+      musicOut = ac.createGain(); musicOut.gain.value = MUSIC_OUT;
+      music.connect(glue); glue.connect(musicOut); musicOut.connect(ac.destination);
+      // reverb send (for clap, pad and lead; never kick or bass)
+      musicVerb = ac.createGain(); musicVerb.gain.value = 0.35;
+      musicVerb.connect(hall);
+      // the pad goes through a "duck" gain that the kick pushes down, so the
+      // chords pump in time (the classic sidechain sound)
+      duck = ac.createGain(); duck.connect(music);
+      // a dotted-eighth echo for the lead
+      leadEcho = ac.createDelay(1); leadEcho.delayTime.value = STEP * 3;
+      const efb = ac.createGain(); efb.gain.value = 0.28;
+      const ehp = ac.createBiquadFilter(); ehp.type = 'highpass'; ehp.frequency.value = 500;
+      leadEcho.connect(ehp); ehp.connect(efb); efb.connect(leadEcho); ehp.connect(music);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate * 1, ac.sampleRate);
       const nd = noiseBuf.getChannelData(0);
       for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
       if (ac.state === 'suspended') ac.resume();
@@ -180,95 +195,151 @@
     src.start(t); src.stop(t + 0.1);
   }
   let musicBeat = 0, musicTimer = null;
-  const EIGHTH = BEAT / 2;
-  // The ocarina melody: [midi note or 0 for a rest, length in eighths],
-  // one bar per row (6 eighths each). Mostly steps and arches, long notes
-  // at the ends of phrases.
+  // small random changes in loudness and timing so it doesn't sound robotic
+  const human = (v, amt = 0.12) => v * (1 - amt / 2 + Math.random() * amt);
+  function noise(t, len) {
+    const n = ac.createBufferSource(); n.buffer = noiseBuf;
+    n.start(t, Math.random() * 0.5); n.stop(t + len);
+    return n;
+  }
+  function out(node, pan = 0, verbAmt = 0) {
+    let last = node;
+    if (pan) { const p = ac.createStereoPanner ? ac.createStereoPanner() : null; if (p) { p.pan.value = pan; node.connect(p); last = p; } }
+    last.connect(music);
+    if (verbAmt) { const s2 = ac.createGain(); s2.gain.value = verbAmt; last.connect(s2); s2.connect(musicVerb); }
+  }
+  // ----- drums -----
+  function kick(t, v) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.09);
+    g.gain.setValueAtTime(v, t); g.gain.setTargetAtTime(0, t + 0.06, 0.09);
+    o.connect(g); out(g); o.start(t); o.stop(t + 0.5);
+    // a tiny click for punch on small speakers
+    const n = noise(t, 0.01), f = ac.createBiquadFilter(), ng = ac.createGain();
+    f.type = 'highpass'; f.frequency.value = 2500; ng.gain.setValueAtTime(v * 0.25, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.01);
+    n.connect(f); f.connect(ng); out(ng);
+    // pump the pad: duck down on the kick, swell back up
+    duck.gain.cancelScheduledValues(t);
+    duck.gain.setValueAtTime(0.3, t); duck.gain.setTargetAtTime(1, t + 0.03, 0.08);
+  }
+  function clap(t, v) {
+    const n = noise(t, 0.3), f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 0.9;
+    g.gain.setValueAtTime(0, t);
+    for (const k of [0, 0.011, 0.022]) { g.gain.setValueAtTime(v, t + k); g.gain.setTargetAtTime(v * 0.2, t + k + 0.001, 0.004); }
+    g.gain.setValueAtTime(v * 0.7, t + 0.033); g.gain.setTargetAtTime(0, t + 0.034, 0.06);
+    n.connect(f); f.connect(g); out(g, 0, 0.6);
+    // a little drum body under the clap
+    const o = ac.createOscillator(), og = ac.createGain();
+    o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(170, t + 0.08);
+    og.gain.setValueAtTime(v * 0.35, t); og.gain.setTargetAtTime(0, t, 0.03);
+    o.connect(og); out(og); o.start(t); o.stop(t + 0.2);
+  }
+  function hat(t, v, open, pan = 0.25) {
+    const n = noise(t, open ? 0.35 : 0.08), f = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'highpass'; f.frequency.value = 7500;
+    g.gain.setValueAtTime(v, t); g.gain.setTargetAtTime(0, t + 0.002, open ? 0.07 : 0.012);
+    n.connect(f); f.connect(g); out(g, pan);
+  }
+  // ----- bass: saw + sub through a resonant low-pass that closes quickly -----
+  function bass(m, t, len, v) {
+    const o = ac.createOscillator(), sub = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain(), sg = ac.createGain();
+    o.type = 'sawtooth'; o.frequency.value = mtof(m);
+    sub.type = 'sine'; sub.frequency.value = mtof(m); sg.gain.value = 0.7;
+    f.type = 'lowpass'; f.Q.value = 7;
+    f.frequency.setValueAtTime(2200, t); f.frequency.setTargetAtTime(380, t, 0.06);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.006);
+    g.gain.setValueAtTime(v * 0.85, t + len - 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.04);
+    o.connect(f); f.connect(g); sub.connect(sg); sg.connect(g); out(g);
+    for (const x of [o, sub]) { x.start(t); x.stop(t + len + 0.06); }
+  }
+  // ----- supersaw pad: five detuned saws per note, spread left to right -----
+  function supersaw(notes, t, len, v) {
+    const f = ac.createBiquadFilter(), hp = ac.createBiquadFilter(), g = ac.createGain();
+    f.type = 'lowpass'; f.frequency.value = 2600; f.Q.value = 0.5;
+    hp.type = 'highpass'; hp.frequency.value = 220;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.03);
+    g.gain.setValueAtTime(v, t + len - 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.15);
+    f.connect(hp); hp.connect(g); g.connect(duck);
+    const s2 = ac.createGain(); s2.gain.value = 0.4; g.connect(s2); s2.connect(musicVerb);
+    const det = [-16, -8, 0, 8, 16];
+    for (const m of notes) det.forEach((d, k) => {
+      const o = ac.createOscillator(), p = ac.createStereoPanner ? ac.createStereoPanner() : null;
+      o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = d + (Math.random() - 0.5) * 3;
+      if (p) { p.pan.value = (k - 2) * 0.3; o.connect(p); p.connect(f); } else o.connect(f);
+      o.start(t + Math.random() * 0.004); o.stop(t + len + 0.2);
+    });
+  }
+  // ----- lead: two detuned saws and a square, soft-filtered, with vibrato -----
+  function lead(m, t, len, v) {
+    const f = ac.createBiquadFilter(), hp = ac.createBiquadFilter(), g = ac.createGain();
+    const lfo = ac.createOscillator(), lg = ac.createGain(), fr = mtof(m);
+    f.type = 'lowpass'; f.Q.value = 1;
+    f.frequency.setValueAtTime(4200, t); f.frequency.setTargetAtTime(2400, t, 0.12);
+    hp.type = 'highpass'; hp.frequency.value = 300;
+    lfo.frequency.value = 5.5; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(fr * 0.006, t + Math.min(0.4, len));
+    lfo.connect(lg);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(v * 0.75, t + 0.12);
+    g.gain.setValueAtTime(v * 0.75, t + Math.max(0.13, len - 0.03)); g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.08);
+    for (const [type, d, mul, lv] of [['sawtooth', -7, 1, 0.5], ['sawtooth', 7, 1, 0.5], ['square', 0, 0.5, 0.35]]) {
+      const o = ac.createOscillator(), og = ac.createGain();
+      o.type = type; o.frequency.value = fr * mul; o.detune.value = d; og.gain.value = lv;
+      lg.connect(o.frequency);
+      o.connect(og); og.connect(f); o.start(t); o.stop(t + len + 0.1);
+    }
+    lfo.start(t); lfo.stop(t + len + 0.1);
+    f.connect(hp); hp.connect(g); out(g, 0, 0.3);
+    const e = ac.createGain(); e.gain.value = 0.35; g.connect(e); e.connect(leadEcho);
+  }
+  // Bass groove in 16th steps: [step, semitones above the root, length]
+  const BASS = [[0, 0, 2], [3, 12, 1], [6, 0, 1], [8, 0, 2], [10, 7, 1], [11, 12, 1], [14, 7, 1]];
+  // The lead tune: one row per bar, [step, midi note, length in steps]
   const MELODY = [
-    [[67, 2], [72, 2], [76, 2]],              // C
-    [[76, 4], [74, 1], [72, 1]],              // Am
-    [[74, 2], [77, 2], [76, 1], [74, 1]],     // Dm7
-    [[71, 6]],                                // G7
-    [[67, 2], [72, 2], [76, 2]],              // C
-    [[76, 2], [68, 2], [71, 2]],              // E7
-    [[72, 4], [71, 1], [69, 1]],              // Am
-    [[69, 6]],                                // F
-    [[69, 2], [72, 2], [77, 2]],              // F
-    [[77, 3], [76, 1], [74, 2]],              // G
-    [[76, 2], [71, 2], [67, 2]],              // Em
-    [[69, 2], [72, 2], [76, 2]],              // Am
-    [[77, 4], [76, 1], [74, 1]],              // Dm7
-    [[74, 2], [77, 2], [71, 2]],              // G7
-    [[72, 6]],                                // C
-    [[0, 6]],                                 // C
+    [[0, 76, 2], [2, 76, 2], [4, 79, 3], [8, 76, 2], [10, 74, 2], [12, 72, 4]],   // C
+    [[0, 72, 2], [2, 72, 2], [4, 76, 3], [8, 74, 2], [10, 72, 2], [12, 69, 4]],   // Am
+    [[0, 69, 2], [2, 72, 2], [4, 77, 3], [8, 76, 2], [10, 77, 2], [12, 76, 4]],   // F
+    [[0, 74, 2], [2, 74, 2], [4, 71, 2], [6, 67, 2], [8, 71, 2], [10, 74, 2], [12, 79, 4]], // G
+    [[0, 76, 2], [2, 76, 2], [4, 79, 3], [8, 76, 2], [10, 74, 2], [12, 72, 4]],   // C
+    [[0, 72, 2], [2, 72, 2], [4, 76, 3], [8, 74, 2], [10, 72, 2], [12, 69, 4]],   // Am
+    [[0, 69, 2], [2, 72, 2], [4, 77, 3], [8, 76, 2], [10, 77, 2], [12, 81, 4]],   // F
+    [[0, 79, 2], [2, 77, 2], [4, 76, 2], [6, 74, 6]],                             // G
+    [[0, 81, 6], [6, 79, 2], [8, 77, 4], [12, 76, 4]],                            // F
+    [[0, 74, 6], [6, 76, 2], [8, 77, 4], [12, 74, 4]],                            // G
+    [[0, 76, 6], [6, 79, 2], [8, 79, 4], [12, 76, 4]],                            // Em
+    [[0, 72, 8], [8, 76, 4], [12, 69, 4]],                                        // Am
+    [[0, 81, 4], [4, 79, 4], [8, 77, 4], [12, 81, 4]],                            // F
+    [[0, 79, 4], [4, 77, 4], [8, 74, 4], [12, 71, 4]],                            // G
+    [[0, 72, 2], [2, 76, 2], [4, 79, 4], [8, 76, 2], [10, 79, 2], [12, 84, 4]],   // C
+    [[0, 74, 4], [8, 67, 2], [10, 69, 2], [12, 71, 4]],                           // G
   ];
-  // A breathy low counter-melody that answers the tune in the B half.
-  const COUNTER = { 8: [[60, 6]], 9: [[62, 6]], 10: [[64, 3], [62, 3]], 11: [[60, 6]],
-    12: [[65, 3], [64, 3]], 13: [[62, 6]], 14: [[64, 6]], 15: [[67, 2], [65, 2], [64, 2]] };
-  // ocarina: a pure, breathy tone with a soft attack and late vibrato
-  function ocarina(freq, t, len, vol, dest = music) {
-    const o = ac.createOscillator(), o2 = ac.createOscillator(), g = ac.createGain(), g2 = ac.createGain();
-    const lfo = ac.createOscillator(), lg = ac.createGain();
-    o.type = 'sine'; o.frequency.value = freq;
-    o2.type = 'triangle'; o2.frequency.value = freq; g2.gain.value = 0.25;
-    lfo.frequency.value = 5; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(freq * 0.007, t + Math.min(0.6, len));
-    lfo.connect(lg); lg.connect(o.frequency); lg.connect(o2.frequency);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.07);
-    g.gain.setValueAtTime(vol * 0.85, t + Math.max(0.08, len - 0.05));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.3);
-    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(dest);
-    for (const x of [o, o2, lfo]) { x.start(t); x.stop(t + len + 0.35); }
-  }
-  // bowed strings: two slightly detuned saws per note through a low filter
-  function strings(notes, t, len, vol, cutoff = 1100, attack = 0.08) {
-    const f = ac.createBiquadFilter(), g = ac.createGain();
-    f.type = 'lowpass'; f.frequency.value = cutoff; f.Q.value = 0.4;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + attack);
-    g.gain.setValueAtTime(vol, t + Math.max(attack, len - 0.05));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.25);
-    f.connect(g); g.connect(music);
-    for (const m of notes) for (const d of [-6, 6]) {
-      const o = ac.createOscillator();
-      o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = d;
-      o.connect(f); o.start(t); o.stop(t + len + 0.3);
-    }
-  }
-  // round bass: a soft sine with a little body, held for two beats
-  function bass(freq, t, len, vol) {
-    note(music, freq, t, len, vol, 'sine', 0.03);
-    note(music, freq * 2, t, len * 0.6, vol * 0.2, 'sine', 0.03);
-  }
-  function playLine(line, barT, vol, low) {
-    let e = 0;
-    for (const [m, len] of line) {
-      if (m) ocarina(mtof(m) / (low ? 2 : 1), barT + e * EIGHTH, len * EIGHTH - 0.04, vol);
-      e += len;
-    }
-  }
   function scheduleBeat(t, beat) {
-    const bar = Math.floor(beat / BEATS_PER_BAR), inBar = beat % BEATS_PER_BAR;
-    const i = bar % CHORDS.length, c = CHORDS[i];
-    // oom ...
-    if (inBar === 0) {
-      bass(mtof(c.bass), t, BEAT * 2.2, 0.2);
-      playLine(MELODY[i], t, 0.075);
-      if (COUNTER[i]) playLine(COUNTER[i], t, 0.05);
-      // a high string pad lifts the second half
-      if (i >= 8) strings(c.strings.map(m => m + 12), t, BAR, 0.006, 1800, 0.6);
+    const bar = Math.floor(beat / 4), inBar = beat % 4, i = bar % CHORDS.length, c = CHORDS[i];
+    const barT = t - inBar * BEAT, B = i >= 8;
+    for (let k = 0; k < 4; k++) {
+      const st = inBar * 4 + k, at = t + k * STEP + (Math.random() - 0.5) * 0.004;
+      // drums: four on the floor, claps on 2 and 4, hats on the off-beats
+      if (k === 0) kick(t, 0.9);
+      if (k === 0 && (inBar === 1 || inBar === 3)) clap(at, human(0.45));
+      if (k === 2) hat(at, human(B ? 0.16 : 0.12), B && inBar === 3);
+      if (k % 2 === 1) hat(at, human(0.05), false, -0.25);
+      // a little clap roll into the top of the song
+      if (i === 15 && inBar === 3 && k) clap(at, 0.18 + k * 0.08);
+      // bass
+      for (const [s0, semi, len] of BASS) if (s0 === st) bass(c.bass + semi, at, len * STEP * 0.9, human(0.32, 0.1));
+      // lead
+      for (const [s0, m, len] of MELODY[i]) if (s0 === st) lead(m, at, len * STEP * 0.92, human(0.11, 0.1));
     }
-    // ... pah, pah: soft bowed chords that swell and fade
-    else strings(c.strings, t, BEAT * 0.7, 0.011);
-    // a whisper of shaker on 2 and 3
-    if (inBar) shaker(t, 0.018);
+    if (inBar === 0) supersaw(c.pad, barT, BAR - 0.02, B ? 0.03 : 0.024);
   }
+  const MUSIC_LEVEL = 0.5; // level into the song's compressor
   function startMusic() {
     if (!ac || musicTimer) return;
     musicStart = ac.currentTime + 0.4;
     musicBeat = 0;
     music.gain.setValueAtTime(0, ac.currentTime);
-    music.gain.linearRampToValueAtTime(0.32, ac.currentTime + 4);
+    music.gain.linearRampToValueAtTime(MUSIC_LEVEL, ac.currentTime + 3);
     musicTimer = setInterval(() => {
       while (musicStart + musicBeat * BEAT < ac.currentTime + 0.4) {
         const t = musicStart + musicBeat * BEAT;
