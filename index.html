@@ -68,12 +68,12 @@
   }
 
   // ---------- audio ----------
-  // A gentle background song (bass, soft pad, music-box melody and a quiet
-  // shaker) loops through four chords: C, Am, F, G. Every sound the child
+  // A gentle, bouncy background song (oom-pah bass, soft pad, a looping
+  // 8-bar music-box tune and a quiet shaker) over four chords: C, Am, F, G. Every sound the child
   // makes is a soft wooden marimba note picked from whichever chord is
   // playing right now, so taps always fit the music.
   let ac = null, master = null, verb = null, music = null, noiseBuf = null;
-  const BPM = 84, BEAT = 60 / BPM, BAR = BEAT * 4;
+  const BPM = 96, BEAT = 60 / BPM, BAR = BEAT * 4;
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
   const CHORDS = [
     { bass: 36, pad: [55, 60, 64], tones: [0, 4, 7] },  // C
@@ -154,28 +154,44 @@
     src.connect(f); f.connect(g); g.connect(music);
     src.start(t); src.stop(t + 0.1);
   }
-  // A melody that wanders through the chord tones, a phrase per bar.
-  let melodyStep = 2, musicBeat = 0, musicTimer = null;
+  // A bouncy town-square tune: an "oom-pah" pizzicato bass, soft chord
+  // plucks on the off-beats and a fixed 8-bar music-box melody that loops,
+  // so it has a pattern you can hum along to.
+  let musicBeat = 0, musicTimer = null;
+  const EIGHTH = BEAT / 2;
+  // [midi note, length in eighths], one row per bar (8 eighths each)
+  const MELODY = [
+    [[64, 2], [67, 2], [72, 2], [67, 1], [64, 1]],            // C
+    [[69, 2], [67, 1], [64, 1], [60, 2], [64, 2]],            // Am
+    [[65, 2], [69, 2], [72, 2], [69, 2]],                     // F
+    [[67, 4], [62, 2], [59, 2]],                              // G
+    [[64, 1], [67, 1], [72, 1], [67, 1], [64, 2], [60, 2]],   // C
+    [[60, 1], [64, 1], [69, 2], [67, 2], [64, 2]],            // Am
+    [[65, 1], [69, 1], [72, 2], [74, 2], [72, 1], [69, 1]],   // F
+    [[71, 2], [74, 2], [67, 4]],                              // G
+  ];
+  function bell(freq, t, vol) {
+    note(music, freq, t, 1.1, vol, 'sine', 0.004);
+    note(music, freq * 2, t, 0.25, vol * 0.25, 'sine', 0.004);
+  }
+  function pluck(freq, t, vol) { note(music, freq, t, 0.22, vol, 'triangle', 0.005); }
   function scheduleBeat(t, beat) {
     const bar = Math.floor(beat / 4), inBar = beat % 4, c = CHORDS[bar % CHORDS.length];
+    // oom (bass on 1 and 3) ... pah (chord pluck on 2 and 4)
+    if (inBar === 0) pluck(mtof(c.bass + 12), t, 0.24);
+    if (inBar === 2) pluck(mtof(c.bass + 19), t, 0.18);
+    if (inBar === 1 || inBar === 3) for (const m of c.pad) pluck(mtof(m), t, 0.045);
+    // a soft pad underneath to keep it warm
+    if (inBar === 0) for (const m of c.pad) note(music, mtof(m), t, BAR * 1.05, 0.02, 'triangle', 0.6);
+    shaker(t + EIGHTH, 0.04);
+    // the melody, a bar at a time
     if (inBar === 0) {
-      note(music, mtof(c.bass), t, BEAT * 1.8, 0.22, 'triangle', 0.02);
-      for (const m of c.pad) note(music, mtof(m), t, BAR * 1.05, 0.035, 'triangle', 0.6);
+      let at = 0;
+      for (const [m, len] of MELODY[bar % MELODY.length]) {
+        bell(mtof(m), t + at * EIGHTH, 0.06);
+        at += len;
+      }
     }
-    if (inBar === 2) note(music, mtof(c.bass + 7), t, BEAT * 1.5, 0.14, 'triangle', 0.02);
-    // shaker on the off-beats
-    shaker(t + BEAT / 2, 0.05);
-    if (inBar === 1 || inBar === 3) shaker(t, 0.025);
-    // music-box melody: most beats get a note, some get two
-    const mel = [];
-    for (let m = 72; m <= 88; m++) if (c.tones.includes(m % 12)) mel.push(m);
-    const play = sub => {
-      melodyStep += [-1, -1, 1, 1, 2, -2][Math.floor(Math.random() * 6)];
-      melodyStep = Math.max(0, Math.min(mel.length - 1, melodyStep));
-      note(music, mtof(mel[melodyStep]), t + sub, 0.9, 0.05, 'sine', 0.005);
-    };
-    if (Math.random() < 0.75) play(0);
-    if (Math.random() < 0.3) play(BEAT / 2);
   }
   function startMusic() {
     if (!ac || musicTimer) return;
