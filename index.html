@@ -175,8 +175,7 @@
     for (const [mult, v] of [[1, 1], [2, 0.12]]) {
       const o = ac.createOscillator(), g = ac.createGain();
       o.type = 'sine';
-      o.frequency.setValueAtTime(freq * mult * 0.72, t);
-      o.frequency.exponentialRampToValueAtTime(freq * mult, t + 0.06);
+      o.frequency.value = freq * mult;
       g.gain.value = v;
       o.connect(g); g.connect(out);
       o.start(t); o.stop(t + len + 0.05);
@@ -311,8 +310,6 @@
     for (const m of notes) for (const d of [-8, 8]) {
       const o = ac.createOscillator();
       o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = d;
-      // a little pitch scoop up into the note, like a real horn
-      o.detune.setValueAtTime(d - 40, t); o.detune.linearRampToValueAtTime(d, t + 0.04);
       o.connect(f); o.start(t); o.stop(t + len + 0.1);
     }
     f.connect(hp); hp.connect(g); out(g, 0.15, 0.35);
@@ -320,8 +317,8 @@
   // ----- wah guitar: a muted chord through a band-pass that sweeps up -----
   function wah(notes, t, v, pan = -0.35) {
     const f = ac.createBiquadFilter(), g = ac.createGain();
-    f.type = 'bandpass'; f.Q.value = 6;
-    f.frequency.setValueAtTime(450, t); f.frequency.exponentialRampToValueAtTime(2200, t + 0.09);
+    f.type = 'lowpass'; f.Q.value = 0.7;
+    f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(900, t + 0.08);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
     for (const m of notes) for (const d of [0]) {
@@ -361,7 +358,7 @@
     7: [[0, 79, 1], [2, 77, 1], [4, 74, 1], [6, 72, 1], [8, 74, 2], [10, 76, 2], [12, 77, 4]],
     8: [[0, 81, 3], [3, 79, 1], [4, 77, 2], [6, 76, 2], [8, 77, 4], [14, 72, 2]],
     9: [[0, 74, 3], [3, 76, 1], [4, 77, 2], [6, 79, 2], [8, 74, 6]],
-    10: [[0, 79, 3], [3, 77, 1], [4, 76, 2], [6, 74, 2], [8, 76, 4], [14, 71, 2]],
+    10: [[0, 79, 3], [3, 76, 1], [4, 74, 2], [6, 71, 2], [8, 76, 4], [14, 71, 2]],
     11: [[0, 72, 3], [3, 74, 1], [4, 76, 4], [8, 81, 4], [12, 79, 4]],
     12: [[0, 81, 3], [3, 79, 1], [4, 77, 2], [6, 76, 2], [8, 77, 4], [14, 72, 2]],
     13: [[0, 79, 2], [2, 81, 2], [4, 83, 4], [8, 79, 4]],
@@ -638,10 +635,15 @@
   // one of them dives in to be caught. Lifting the finger lets them go.
   const HOLD_MS = 380;
   let holdP = null, holdStart = 0, holdSpin = 0, nextDive = 0, nextHoldNote = 0, holdStep = 0, holdDir = 1, holdBeats = 0;
+  // the next time on the song's grid (e.g. every 8th note) after time x
+  function gridAfter(x, step) {
+    const base = musicStart || 0;
+    return base + Math.ceil((x - base) / step) * step;
+  }
   function startHold(p, t) {
     p.held = true;
     if (holdP) return;
-    holdP = p; holdStart = t; nextDive = t + 2200; nextHoldNote = t + 150; holdBeats = 0;
+    holdP = p; holdStart = t; nextDive = t + 2200; nextHoldNote = 0; holdBeats = 0;
     holdStep = 2; holdDir = 1;
     if (caller) { caller = null; nextCall = t + 3000; }
     bubbles.forEach(b => { b.grinAt = t + Math.random() * 500; b.dive = false; });
@@ -673,14 +675,16 @@
     if (!holdP) return;
     holdSpin += 0.009;
     // twinkle along with the song: up and down the chord, a note every half beat
-    if (t >= nextHoldNote) {
+    if (ac && ac.currentTime + 0.12 >= nextHoldNote) {
+      // nextHoldNote is in audio time, on the song's 8th-note grid
+      if (nextHoldNote < ac.currentTime) nextHoldNote = gridAfter(ac.currentTime, BEAT / 2);
       const sc = SCALE_NOW();
       holdStep += holdDir;
       if (holdStep >= sc.length - 1) { holdStep = sc.length - 1; holdDir = -1; }
       if (holdStep <= 2) { holdStep = 2; holdDir = 1; }
-      tone(sc[holdStep], 0.7, 0.055);
+      tone(sc[holdStep], 0.7, 0.055, nextHoldNote - ac.currentTime);
       if (holdBeats++ % 2 === 0) buzz(1, 70, 'trail');
-      nextHoldNote = t + BEAT * 500;
+      nextHoldNote += BEAT / 2;
     }
     // now and then the friend closest to their spot dives in to be caught
     if (t >= nextDive && bubbles.length && !bubbles.some(b => b.dive)) {
@@ -764,15 +768,14 @@
     a.retarget = b.retarget = t + 1000;
     lookAt(a, b.x, b.y, t, 300); lookAt(b, a.x, a.y, t, 300);
     const sc = SCALE_NOW();
-    if (pair.step === 0 && k > 1600) { pair.step = 1; a.nextHop = t; a.grinAt = t - 300; tone(sc[3], 0.8, 0.07); }
-    if (pair.step === 1 && k > 2150) { pair.step = 2; b.nextHop = t; b.grinAt = t - 300; tone(sc[4], 0.8, 0.07); }
+    if (pair.step === 0 && k > 1600) { pair.step = 1; a.nextHop = t; a.grinAt = t - 300; }
+    if (pair.step === 1 && k > 2150) { pair.step = 2; b.nextHop = t; b.grinAt = t - 300; }
     if (pair.step === 2 && k > 2900) {
       pair.step = 3;
       // a nose-boop: a gentle bump towards each other and a puff of hearts
       const dx = right.x - left.x;
       left.vx += 1.6; right.vx -= 1.6;
       hearts(left.x + dx / 2, (left.y + right.y) / 2 - Math.min(a.r, b.r) * 0.6, 5);
-      tone(sc[4], 0.9, 0.06); tone(sc[5], 1.0, 0.06, BEAT / 3);
     }
     if (k > 4200) endPair(t);
   }
@@ -793,7 +796,6 @@
     caller.nextHop = t + 300;
     caller.tx = W / 2 + (Math.random() - 0.5) * W * 0.3;
     caller.ty = H * (H > W ? 0.62 : 0.55);
-    { const sc = SCALE_NOW(); tone(sc[5], 0.6, 0.1); tone(sc[3], 0.8, 0.1, BEAT / 2); }
   }
 
   // ---------- drawing ----------
